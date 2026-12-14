@@ -28,35 +28,31 @@ pub fn visible_entries(o: &OpenDb, cfg: &Config) -> Vec<Uuid> {
         kpxc::core::search::search(db, base, o.search.trim(), cfg.search_case_sensitive)
     };
     if let Some((col, asc)) = o.sort {
-        let key = |e: &Entry| -> String {
-            match col {
-                Col::Title => e.title().to_lowercase(),
-                Col::Username => e.username().to_lowercase(),
-                Col::Password => e.password().to_string(),
-                Col::Url => e.url().to_lowercase(),
-                Col::Notes => e.notes().to_lowercase(),
-                Col::Expires => {
-                    if e.times.expires {
-                        e.times.expiry.to_rfc3339()
-                    } else {
-                        "~".into()
-                    }
-                }
-                Col::Created => e.times.creation.to_rfc3339(),
-                Col::Modified => e.times.last_modification.to_rfc3339(),
-                Col::Accessed => e.times.last_access.to_rfc3339(),
-                Col::Attachments => format!("{:08}", e.attachments.len()),
-                Col::Size => format!("{:012}", e.approx_size()),
-                Col::Totp => (e.has_totp() as u8).to_string(),
-                Col::Group => {
-                    db.root.entry_parent(e.uuid).and_then(|g| db.root.find_group(g)).map(|g| g.name.to_lowercase()).unwrap_or_default()
-                }
+        let text = |s: &str| s.to_lowercase();
+        let group_name = |e: &Entry| db.root.entry_parent(e.uuid).and_then(|g| db.root.find_group(g)).map(|g| text(&g.name));
+        list.sort_by(|a, b| {
+            let ord = match col {
+                Col::Title => text(a.title()).cmp(&text(b.title())),
+                Col::Username => text(a.username()).cmp(&text(b.username())),
+                Col::Password => a.password().cmp(b.password()),
+                Col::Url => text(a.url()).cmp(&text(b.url())),
+                Col::Notes => text(a.notes()).cmp(&text(b.notes())),
+                // Entries that never expire sort last.
+                Col::Expires => (!a.times.expires, a.times.expiry).cmp(&(!b.times.expires, b.times.expiry)),
+                Col::Created => a.times.creation.cmp(&b.times.creation),
+                Col::Modified => a.times.last_modification.cmp(&b.times.last_modification),
+                Col::Accessed => a.times.last_access.cmp(&b.times.last_access),
+                Col::Attachments => a.attachments.len().cmp(&b.attachments.len()),
+                Col::Size => a.approx_size().cmp(&b.approx_size()),
+                Col::Totp => a.has_totp().cmp(&b.has_totp()),
+                Col::Group => group_name(a).cmp(&group_name(b)),
+            };
+            if asc {
+                ord
+            } else {
+                ord.reverse()
             }
-        };
-        list.sort_by_cached_key(|e| key(e));
-        if !asc {
-            list.reverse();
-        }
+        });
     }
     list.into_iter().map(|e| e.uuid).collect()
 }
@@ -115,7 +111,7 @@ impl KpApp {
         // ---------------- Left: groups + tags ----------------
         egui::SidePanel::left("groups-panel")
             .resizable(true)
-            .default_width(cfg.splitter_left)
+            .default_width(220.0)
             .width_range(140.0..=600.0)
             .frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::same(4)))
             .show(ctx, |ui| {
@@ -129,10 +125,9 @@ impl KpApp {
                         ui.set_height(total_h - tags_h - if cfg.show_tags_view { 8.0 } else { 0.0 });
                         ui.set_width(ui.available_width());
                         egui::ScrollArea::both().id_salt("group-tree").auto_shrink([false, false]).show(ui, |ui| {
-                            let root = o.db.root.clone();
                             let mut toggles = vec![];
                             let mut clicked = None;
-                            group_row(ui, icons, &o.db, &root, 0, o.group, &mut clicked, &mut toggles, actions);
+                            group_row(ui, icons, &o.db, &o.db.root, 0, o.group, &mut clicked, &mut toggles, actions);
                             if let Some(g) = clicked {
                                 o.group = g;
                                 o.search.clear();
@@ -200,22 +195,22 @@ impl KpApp {
 
         // ---------------- Bottom: preview panel ----------------
         if cfg.show_preview_panel {
-            egui::TopBottomPanel::bottom("preview-panel")
-                .resizable(true)
-                .default_height(cfg.splitter_preview)
-                .height_range(110.0..=600.0)
-                .show(ctx, |ui| {
+            egui::TopBottomPanel::bottom("preview-panel").resizable(true).default_height(210.0).height_range(110.0..=600.0).show(
+                ctx,
+                |ui| {
                     ui.add_space(4.0);
                     preview(ui, icons, o, &cfg, actions);
-                });
+                },
+            );
         }
 
         // ---------------- Center: entry table ----------------
         egui::CentralPanel::default().show(ctx, |ui| {
             let list = visible_entries(o, &cfg);
             // Enter in the search box selects the first result
-            if o.selected.first() == Some(&Uuid::nil()) {
+            if std::mem::take(&mut o.select_first) {
                 o.selected = list.first().copied().into_iter().collect();
+                o.scroll_to_selected = true;
             }
             if !o.search.trim().is_empty() {
                 ui.horizontal(|ui| {
@@ -326,15 +321,11 @@ fn group_row(
     let icon_rect = egui::Rect::from_min_size(egui::pos2(x0 + 18.0, rect.min.y + 3.0), Vec2::splat(16.0));
     icons.item(ui.ctx(), db, g.icon_id, g.custom_icon, 16.0).paint_at(ui, icon_rect);
     let name = if depth == 0 && g.name.is_empty() { "Root" } else { g.name.as_str() };
-    let mut font = egui::FontId::proportional(13.5);
-    if depth == 0 {
-        font = egui::FontId::proportional(13.5);
-    }
     ui.painter().text(
         egui::pos2(x0 + 40.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         name,
-        font,
+        egui::FontId::proportional(13.5),
         if g.times.is_expired() { v.error_fg_color } else { text_color },
     );
     if resp.clicked() || resp.secondary_clicked() {
@@ -584,7 +575,7 @@ fn entry_table(ui: &mut Ui, icons: &mut Icons, o: &mut OpenDb, cfg: &Config, lis
                 if resp.drag_started() {
                     drag_started = Some(idx);
                 }
-                resp.context_menu(|ui| entry_context_menu(ui, icons, o_ctx_info(e, &o.db), actions));
+                resp.context_menu(|ui| entry_context_menu(ui, icons, EntryCtx::new(e, &o.db), actions));
             });
         });
 
@@ -653,12 +644,14 @@ struct EntryCtx {
     attrs: Vec<String>,
 }
 
-fn o_ctx_info(e: &Entry, db: &Database) -> EntryCtx {
-    EntryCtx {
-        has_totp: e.has_totp(),
-        has_url: !e.url().trim().is_empty(),
-        recycled: db.is_entry_recycled(e.uuid),
-        attrs: e.custom_attributes().filter(|a| !a.key.starts_with("TOTP") && a.key != "otp").map(|a| a.key.clone()).collect(),
+impl EntryCtx {
+    fn new(e: &Entry, db: &Database) -> EntryCtx {
+        EntryCtx {
+            has_totp: e.has_totp(),
+            has_url: !e.url().trim().is_empty(),
+            recycled: db.is_entry_recycled(e.uuid),
+            attrs: e.custom_attributes().filter(|a| !a.key.starts_with("TOTP") && a.key != "otp").map(|a| a.key.clone()).collect(),
+        }
     }
 }
 
@@ -714,13 +707,15 @@ fn entry_context_menu(ui: &mut Ui, icons: &mut Icons, info: EntryCtx, actions: &
 // ---------------------------------------------------------------------------------------------
 
 fn preview(ui: &mut Ui, icons: &mut Icons, o: &mut OpenDb, cfg: &Config, actions: &mut Vec<Action>) {
-    let entry = o.current_entry().cloned();
+    // Split the borrow: the database is only read, the view state is updated.
+    let OpenDb { db, selected, group, preview_tab, preview_show_pw, .. } = o;
+    let entry = if selected.len() == 1 { db.root.find_entry(selected[0]) } else { None };
     let mut copy: Option<(String, String)> = None;
     if let Some(e) = entry {
         ui.horizontal(|ui| {
-            ui.add(icons.item(ui.ctx(), &o.db, e.icon_id, e.custom_icon, 22.0));
-            ui.label(RichText::new(o.db.resolve(&e, e.title())).size(16.0).strong());
-            if let Some(t) = TotpSettings::from_entry(&e) {
+            ui.add(icons.item(ui.ctx(), db, e.icon_id, e.custom_icon, 22.0));
+            ui.label(RichText::new(db.resolve(e, e.title())).size(16.0).strong());
+            if let Some(t) = TotpSettings::from_entry(e) {
                 ui.add_space(12.0);
                 let code = t.generate_now();
                 let rem = t.remaining_secs();
@@ -739,30 +734,30 @@ fn preview(ui: &mut Ui, icons: &mut Icons, o: &mut OpenDb, cfg: &Config, actions
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if widgets::icon_button(ui, icons, "dialog-close", 14.0, "Close", true).clicked() {
-                    o.selected.clear();
+                    selected.clear();
                 }
                 for (idx, name) in [(2usize, "Autotype"), (1, "Advanced"), (0, "General")] {
-                    if ui.selectable_label(o.preview_tab == idx, name).clicked() {
-                        o.preview_tab = idx;
+                    if ui.selectable_label(*preview_tab == idx, name).clicked() {
+                        *preview_tab = idx;
                     }
                 }
             });
         });
         ui.separator();
-        egui::ScrollArea::vertical().id_salt("preview-scroll").auto_shrink([false, false]).show(ui, |ui| match o.preview_tab {
+        egui::ScrollArea::vertical().id_salt("preview-scroll").auto_shrink([false, false]).show(ui, |ui| match *preview_tab {
             0 => {
                 ui.columns(2, |cols| {
                     egui::Grid::new("pv-general").num_columns(2).spacing([12.0, 6.0]).show(&mut cols[0], |ui| {
                         ui.label(RichText::new("Username").strong());
-                        let u = o.db.resolve(&e, e.username());
+                        let u = db.resolve(e, e.username());
                         if let Some(v) = widgets::copyable_value(ui, &u, &u, false) {
                             copy = Some((v, "Username".into()));
                         }
                         ui.end_row();
                         ui.label(RichText::new("Password").strong());
                         ui.horizontal(|ui| {
-                            let p = o.db.resolve(&e, e.password());
-                            let shown = if o.preview_show_pw || !cfg.passwords_preview_hidden {
+                            let p = db.resolve(e, e.password());
+                            let shown = if *preview_show_pw || !cfg.passwords_preview_hidden {
                                 p.clone()
                             } else if p.is_empty() {
                                 String::new()
@@ -773,15 +768,15 @@ fn preview(ui: &mut Ui, icons: &mut Icons, o: &mut OpenDb, cfg: &Config, actions
                                 copy = Some((v, "Password".into()));
                             }
                             if !p.is_empty() && cfg.passwords_preview_hidden {
-                                let eye = if o.preview_show_pw { "password-show-off" } else { "password-show-on" };
+                                let eye = if *preview_show_pw { "password-show-off" } else { "password-show-on" };
                                 if widgets::icon_button(ui, icons, eye, 14.0, "Toggle password visibility", true).clicked() {
-                                    o.preview_show_pw = !o.preview_show_pw;
+                                    *preview_show_pw = !*preview_show_pw;
                                 }
                             }
                         });
                         ui.end_row();
                         ui.label(RichText::new("URL").strong());
-                        let url = o.db.resolve(&e, e.url());
+                        let url = db.resolve(e, e.url());
                         if !url.is_empty() {
                             if ui.link(&url).on_hover_text("Open URL (Ctrl+U)").clicked() {
                                 actions.push(Action::OpenUrl);
@@ -809,7 +804,7 @@ fn preview(ui: &mut Ui, icons: &mut Icons, o: &mut OpenDb, cfg: &Config, actions
                     });
                     let ui = &mut cols[1];
                     ui.label(RichText::new("Notes").strong());
-                    let notes = o.db.resolve(&e, e.notes());
+                    let notes = db.resolve(e, e.notes());
                     if cfg.hide_notes {
                         ui.label("●●●●●●");
                     } else {
@@ -868,12 +863,12 @@ fn preview(ui: &mut Ui, icons: &mut Icons, o: &mut OpenDb, cfg: &Config, actions
                 });
             }
         });
-    } else if let Some(g) = o.db.root.find_group(o.group).cloned() {
+    } else if let Some(g) = db.root.find_group(*group) {
         ui.horizontal(|ui| {
-            ui.add(icons.item(ui.ctx(), &o.db, g.icon_id, g.custom_icon, 22.0));
+            ui.add(icons.item(ui.ctx(), db, g.icon_id, g.custom_icon, 22.0));
             ui.label(RichText::new(&g.name).size(16.0).strong());
-            if o.selected.len() > 1 {
-                ui.label(RichText::new(format!("({} entries selected)", o.selected.len())).weak());
+            if selected.len() > 1 {
+                ui.label(RichText::new(format!("({} entries selected)", selected.len())).weak());
             }
         });
         ui.separator();

@@ -124,8 +124,10 @@ pub fn install(system: bool) -> Result<(), String> {
     step("KDBX MIME type", write(&l.mime_pkg.join(format!("{APP_ID}.xml")), MIME_XML.as_bytes(), 0o644))?;
     run_quiet("update-mime-database", &[&l.mime_root.to_string_lossy()]);
     run_quiet("update-desktop-database", &[&l.apps.to_string_lossy()]);
-    run_quiet("gtk-update-icon-cache", &["-q", "-t", &l.icons.parent().unwrap().to_string_lossy()]);
-    if !system {
+    if system {
+        // Only refresh the system icon cache; a per-user cache would go stale after uninstall.
+        run_quiet("gtk-update-icon-cache", &["-q", "-t", &l.icons.parent().unwrap().to_string_lossy()]);
+    } else {
         let path = std::env::var("PATH").unwrap_or_default();
         if !path.split(':').any(|p| Path::new(p) == l.bin) {
             println!("\nNote: {} is not in your PATH.", l.bin.display());

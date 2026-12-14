@@ -60,9 +60,11 @@ fn escape_wildcards(word: &str, wildcards: bool) -> String {
 }
 
 fn parse_terms(query: &str, case_sensitive: bool) -> Vec<Term> {
-    let re = Regex::new(r#"([-!*+]+)?(?:(\w*):)?(?:"((?:[^"\\]|\\.)*)"|([^ ]*))( |$)"#).unwrap();
+    // [modifiers][field:]("quoted words" | word)  – same grammar as KeePassXC's EntrySearcher.
+    static TERM: std::sync::LazyLock<Regex> =
+        std::sync::LazyLock::new(|| Regex::new(r#"([-!*+]+)?(?:(\w*):)?(?:"((?:[^"\\]|\\.)*)"|([^ ]*))( |$)"#).unwrap());
     let mut terms = vec![];
-    for cap in re.captures_iter(query) {
+    for cap in TERM.captures_iter(query) {
         let mods = cap.get(1).map(|m| m.as_str()).unwrap_or("");
         let field = cap.get(2).map(|m| m.as_str()).unwrap_or("");
         let word = cap.get(3).or(cap.get(4)).map(|m| m.as_str()).unwrap_or("").replace("\\\"", "\"");

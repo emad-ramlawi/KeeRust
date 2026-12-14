@@ -51,6 +51,7 @@ pub struct FileDialog {
     error: Option<String>,
     confirm_overwrite: Option<PathBuf>,
     default_ext: Option<&'static str>,
+    places: Vec<(&'static str, PathBuf)>,
     pub result: Option<Option<PathBuf>>,
 }
 
@@ -79,6 +80,7 @@ impl FileDialog {
             error: None,
             confirm_overwrite: None,
             default_ext,
+            places: Self::places(),
             result: None,
         };
         d.refresh();
@@ -213,7 +215,7 @@ impl FileDialog {
                     egui::Frame::new().fill(ui.visuals().extreme_bg_color).inner_margin(4).corner_radius(3.0).show(ui, |ui| {
                         ui.set_min_size(Vec2::new(132.0, H - 8.0));
                         ui.set_max_width(132.0);
-                        for (name, p) in Self::places() {
+                        for (name, p) in self.places.clone() {
                             let label = if name == "Media" {
                                 p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
                             } else {

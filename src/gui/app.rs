@@ -67,6 +67,8 @@ pub struct OpenDb {
     pub message: Option<(String, MsgKind, Instant)>,
     pub last_search_input: Instant,
     pub scroll_to_selected: bool,
+    /// Set when Enter is pressed in the search box: select the first result.
+    pub select_first: bool,
 }
 
 impl OpenDb {
@@ -87,6 +89,7 @@ impl OpenDb {
             message: None,
             last_search_input: Instant::now(),
             scroll_to_selected: false,
+            select_first: false,
         }
     }
     pub fn current_entry(&self) -> Option<&Entry> {
@@ -135,11 +138,18 @@ pub enum TabState {
 }
 
 pub struct Tab {
+    /// Stable identity (indices shift when tabs close); used by background jobs.
+    pub id: u64,
     pub path: Option<PathBuf>,
     pub state: TabState,
 }
 
 impl Tab {
+    pub fn new(path: Option<PathBuf>, state: TabState) -> Tab {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Tab { id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), path, state }
+    }
+
     pub fn title(&self) -> String {
         let file = self
             .path
@@ -254,8 +264,11 @@ pub enum Action {
     AppSettings,
     About,
     Shortcuts,
-    SelectTab(usize),
-    Banner(String, MsgKind),
+    NextTab,
+    PrevTab,
+    CloseCurrent,
+    FocusSearch,
+    Minimize,
     FileDialog(FileAction),
 }
 
@@ -263,7 +276,7 @@ pub enum Action {
 /// clipboard managers do not keep a history of secrets).
 pub struct Clip {
     cb: Option<arboard::Clipboard>,
-    pending: Option<(String, Instant)>,
+    pending: Option<(zeroize::Zeroizing<String>, Instant)>,
 }
 
 impl Clip {
@@ -286,7 +299,7 @@ impl Clip {
         if !ok {
             ctx.copy_text(text.to_string());
         }
-        self.pending = Some((text.to_string(), Instant::now()));
+        self.pending = Some((zeroize::Zeroizing::new(text.to_string()), Instant::now()));
     }
     pub fn tick(&mut self, ctx: &Context, enabled: bool, secs: u32) {
         if let Some((text, t)) = &self.pending {
@@ -298,7 +311,7 @@ impl Clip {
             if remaining.is_zero() {
                 let mut cleared = false;
                 if let Some(cb) = &mut self.cb {
-                    let still_ours = cb.get_text().map(|c| &c == text).unwrap_or(true);
+                    let still_ours = cb.get_text().map(|c| c == **text).unwrap_or(true);
                     if still_ours {
                         cleared = cb.set_text(String::new()).is_ok();
                         let _ = cb.clear();
@@ -315,15 +328,18 @@ impl Clip {
             }
         }
     }
-    pub fn clear_now(&mut self, ctx: &Context) {
-        if self.pending.is_some() {
-            if let Some(cb) = &mut self.cb {
-                let _ = cb.set_text(String::new());
-                let _ = cb.clear();
-            } else {
-                ctx.copy_text(String::new());
+    /// Clear our secret from the clipboard right away (lock / quit).
+    /// `ctx` is the egui fallback when the system clipboard is not available.
+    pub fn clear_now(&mut self, ctx: Option<&Context>) {
+        if self.pending.take().is_some() {
+            match (&mut self.cb, ctx) {
+                (Some(cb), _) => {
+                    let _ = cb.set_text(String::new());
+                    let _ = cb.clear();
+                }
+                (None, Some(ctx)) => ctx.copy_text(String::new()),
+                (None, None) => {}
             }
-            self.pending = None;
         }
     }
 }
@@ -344,17 +360,19 @@ pub struct KpApp {
     pub dark: bool,
     pub actions: Vec<Action>,
     pub allow_close: bool,
-    pub jobs: Vec<(String, Receiver<JobResult>)>,
+    pub jobs: Vec<Receiver<JobResult>>,
     pub was_minimized: bool,
     pub applied_theme: Option<(bool, bool)>,
     pub search_focus_request: bool,
-    pub pending_import: Option<Database>,
+    /// Last time the desktop colour scheme was checked (theme "Automatic").
+    pub theme_checked: Option<Instant>,
 }
 
 pub enum JobResult {
     Created(Database, PathBuf),
     Imported(Database, String),
-    MergeSource(Database),
+    /// Source database to merge into the tab with this id.
+    MergeSource(u64, Database),
     Failed(String),
 }
 
@@ -387,7 +405,7 @@ impl KpApp {
             was_minimized: false,
             applied_theme: None,
             search_focus_request: false,
-            pending_import: None,
+            theme_checked: None,
         };
         let mut to_open: Vec<PathBuf> = vec![];
         if app.cfg.open_previous_databases {
@@ -429,7 +447,7 @@ impl KpApp {
             }
         }
         let kf = self.cfg.key_file_for(&p);
-        self.tabs.push(Tab { path: Some(p.clone()), state: TabState::Locked(UnlockForm::new(kf)) });
+        self.tabs.push(Tab::new(Some(p.clone()), TabState::Locked(UnlockForm::new(kf))));
         self.cur = self.tabs.len() - 1;
         self.cfg.add_recent(&p);
         self.cfg.save();
@@ -515,7 +533,7 @@ impl KpApp {
         for i in 0..self.tabs.len() {
             self.lock_tab(i);
         }
-        self.clip.clear_now(ctx);
+        self.clip.clear_now(Some(ctx));
     }
 
     /// Save tab `i`; returns true on success. Opens "Save As" for new databases.
@@ -645,8 +663,14 @@ impl KpApp {
 
 impl eframe::App for KpApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
-        // Theme
-        let dark = theme::resolve_dark(ctx, self.cfg.theme);
+        // Theme (the desktop colour scheme is re-checked every few seconds, not every frame)
+        let stale = self.theme_checked.is_none_or(|t| t.elapsed() > Duration::from_secs(3));
+        let dark = if stale || self.applied_theme.is_none() {
+            self.theme_checked = Some(Instant::now());
+            theme::resolve_dark(ctx, self.cfg.theme)
+        } else {
+            self.dark
+        };
         if self.applied_theme != Some((dark, self.cfg.compact_mode)) {
             theme::apply(ctx, dark, self.cfg.compact_mode);
             self.applied_theme = Some((dark, self.cfg.compact_mode));
@@ -687,9 +711,7 @@ impl eframe::App for KpApp {
                 if self.tabs.is_empty() {
                     egui::CentralPanel::default().show(ctx, |ui| self.draw_welcome(ui));
                 } else {
-                    if !self.tabs.is_empty() {
-                        egui::TopBottomPanel::top("tabbar").show(ctx, |ui| self.draw_tabbar(ui));
-                    }
+                    egui::TopBottomPanel::top("tabbar").show(ctx, |ui| self.draw_tabbar(ui));
                     let is_open = self.tabs.get(self.cur).map(|t| t.open().is_some()).unwrap_or(false);
                     if is_open {
                         self.draw_database(ctx);
@@ -741,8 +763,6 @@ impl eframe::App for KpApp {
                         self.cfg.last_dir = Some(d.to_path_buf());
                     }
                     self.on_file_chosen(ctx, action, p);
-                } else {
-                    self.on_file_cancelled(action);
                 }
             }
         }
@@ -757,13 +777,19 @@ impl eframe::App for KpApp {
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close {
             self.try_quit(ctx);
         }
+
+        // Never route keystrokes through an input method (IBus/fcitx). Like KeePassXC's password
+        // fields, this keeps the master password away from IME daemons, and it avoids an egui 0.31
+        // bug where IBus commits are dropped after the first character ("one letter per field").
+        ctx.output_mut(|o| o.ime = None);
+
         ctx.request_repaint_after(Duration::from_secs(1));
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.cfg.last_open_files = self.tabs.iter().filter_map(|t| t.path.clone()).collect();
         self.cfg.save();
-        self.clip.clear_now(&egui::Context::default());
+        self.clip.clear_now(None);
     }
 }
 
@@ -803,7 +829,7 @@ impl KpApp {
             self.allow_close = true;
             self.cfg.last_open_files = self.tabs.iter().filter_map(|t| t.path.clone()).collect();
             self.cfg.save();
-            self.clip.clear_now(ctx);
+            self.clip.clear_now(Some(ctx));
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
@@ -856,16 +882,12 @@ impl KpApp {
             if m.is_none() || o.mtime.is_none() || m == o.mtime {
                 continue;
             }
-            o.mtime = m;
-            // Reload with the same credentials
-            let key = o.db.key.clone();
-            let cache = o.db.kdf_cache.clone();
-            let data = match std::fs::read(&path) {
-                Ok(d) => d,
-                Err(_) => continue,
-            };
-            match kdbx::open_cached(&data, &key, cache.as_ref()) {
+            // Reload with the same credentials. On failure (e.g. another program is still
+            // writing) the old mtime is kept, so the reload is retried on the next poll.
+            let Ok(data) = std::fs::read(&path) else { continue };
+            match kdbx::open_cached(&data, &o.db.key, o.db.kdf_cache.as_ref()) {
                 Ok(newdb) => {
+                    o.mtime = m;
                     if o.modified {
                         // Merge external changes into our modified copy
                         let report = kpxc::core::merge::merge(&mut o.db, &newdb);
@@ -879,7 +901,9 @@ impl KpApp {
                         o.notify("The database file changed on disk and was reloaded.", MsgKind::Info);
                     }
                 }
-                Err(e) => o.notify(format!("The database file changed on disk but could not be reloaded: {e}"), MsgKind::Warning),
+                Err(e) => {
+                    o.notify(format!("The database file changed on disk but could not be reloaded (will retry): {e}"), MsgKind::Warning)
+                }
             }
         }
     }
@@ -925,7 +949,7 @@ impl KpApp {
         }
         // Other jobs
         let mut done = vec![];
-        for (idx, (_, rx)) in self.jobs.iter().enumerate() {
+        for (idx, rx) in self.jobs.iter().enumerate() {
             match rx.try_recv() {
                 Ok(r) => done.push((idx, Some(r))),
                 Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
@@ -938,7 +962,7 @@ impl KpApp {
                 Some(JobResult::Created(db, path)) => {
                     let mut o = OpenDb::new(db, Some(&path));
                     o.notify("Database created.", MsgKind::Positive);
-                    self.tabs.push(Tab { path: Some(path.clone()), state: TabState::Open(Box::new(o)) });
+                    self.tabs.push(Tab::new(Some(path.clone()), TabState::Open(Box::new(o))));
                     self.cur = self.tabs.len() - 1;
                     self.cfg.add_recent(&path);
                     self.cfg.save();
@@ -946,9 +970,10 @@ impl KpApp {
                 Some(JobResult::Imported(db, what)) => {
                     self.modal = Some(Modal::set_credentials_for_import(db, &what));
                 }
-                Some(JobResult::MergeSource(src)) => {
-                    let cur = self.cur;
-                    if let Some(o) = self.cur_open() {
+                Some(JobResult::MergeSource(tab_id, src)) => {
+                    // Merge into the tab that started the merge, even if the user switched tabs.
+                    let Some(i) = self.tabs.iter().position(|t| t.id == tab_id) else { continue };
+                    if let Some(o) = self.tabs[i].open_mut() {
                         let report = kpxc::core::merge::merge(&mut o.db, &src);
                         let n = report.changes.len();
                         if n == 0 {
@@ -957,7 +982,7 @@ impl KpApp {
                             o.notify(format!("Successfully merged the database files ({n} change(s))."), MsgKind::Positive);
                         }
                         if n > 0 {
-                            self.changed(cur);
+                            self.changed(i);
                         }
                     }
                 }
@@ -988,7 +1013,7 @@ impl KpApp {
             (sc(cmd, Key::O), Action::OpenDialog),
             (sc(cs, Key::S), Action::SaveAs),
             (sc(cmd, Key::S), Action::Save),
-            (sc(cmd, Key::W), Action::Close(usize::MAX)),
+            (sc(cmd, Key::W), Action::CloseCurrent),
             (sc(cmd, Key::L), Action::LockAll),
             (sc(cmd, Key::Q), Action::Quit),
             (sc(cmd, Key::N), Action::NewEntry),
@@ -1002,12 +1027,12 @@ impl KpApp {
             (sc(cmd, Key::G), Action::Generator),
             (sc(cmd, Key::Comma), Action::AppSettings),
             (sc(cs, Key::C), Action::CopyPassword),
-            (sc(cmd, Key::PageDown), Action::SelectTab(usize::MAX - 1)),
-            (sc(cmd, Key::PageUp), Action::SelectTab(usize::MAX - 2)),
-            (sc(cs, Key::Tab), Action::SelectTab(usize::MAX - 2)),
-            (sc(cmd, Key::Tab), Action::SelectTab(usize::MAX - 1)),
-            (sc(cmd, Key::F), Action::Banner(String::new(), MsgKind::Info)),
-            (sc(cmd, Key::M), Action::Banner("__minimize".into(), MsgKind::Info)),
+            (sc(cmd, Key::PageDown), Action::NextTab),
+            (sc(cmd, Key::PageUp), Action::PrevTab),
+            (sc(cs, Key::Tab), Action::PrevTab),
+            (sc(cmd, Key::Tab), Action::NextTab),
+            (sc(cmd, Key::F), Action::FocusSearch),
+            (sc(cmd, Key::M), Action::Minimize),
         ];
         if !typing {
             table.push((sc(Modifiers::NONE, Key::Delete), Action::DeleteEntries));
@@ -1024,41 +1049,24 @@ impl KpApp {
                 acts.push(Action::CopyPassword);
             }
         });
+        let browsing = self.cur_open_ref().map(|o| matches!(o.view, View::Browse)).unwrap_or(false);
         for a in acts {
-            match a {
-                Action::Banner(s, _) if s.is_empty() => self.search_focus_request = true,
-                Action::Banner(s, _) if s == "__minimize" => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
-                Action::Close(usize::MAX) => self.actions.push(Action::Close(self.cur)),
-                Action::SelectTab(x) if x == usize::MAX - 1 => {
-                    if !self.tabs.is_empty() {
-                        self.cur = (self.cur + 1) % self.tabs.len();
-                    }
-                }
-                Action::SelectTab(x) if x == usize::MAX - 2 => {
-                    if !self.tabs.is_empty() {
-                        self.cur = (self.cur + self.tabs.len() - 1) % self.tabs.len();
-                    }
-                }
-                a => {
-                    // Entry actions only apply while browsing an open database
-                    let browsing = self.cur_open_ref().map(|o| matches!(o.view, View::Browse)).unwrap_or(false);
-                    let needs_browse = matches!(
-                        a,
-                        Action::NewEntry
-                            | Action::EditEntry
-                            | Action::CloneEntry
-                            | Action::CopyUsername
-                            | Action::CopyPassword
-                            | Action::CopyUrl
-                            | Action::OpenUrl
-                            | Action::ShowTotp
-                            | Action::CopyTotp
-                            | Action::DeleteEntries
-                    );
-                    if !needs_browse || browsing {
-                        self.actions.push(a);
-                    }
-                }
+            // Entry actions only apply while browsing an open database
+            let needs_browse = matches!(
+                a,
+                Action::NewEntry
+                    | Action::EditEntry
+                    | Action::CloneEntry
+                    | Action::CopyUsername
+                    | Action::CopyPassword
+                    | Action::CopyUrl
+                    | Action::OpenUrl
+                    | Action::ShowTotp
+                    | Action::CopyTotp
+                    | Action::DeleteEntries
+            );
+            if !needs_browse || browsing {
+                self.actions.push(a);
             }
         }
     }
@@ -1270,7 +1278,7 @@ impl KpApp {
             if let Some(o) = self.tabs.get_mut(self.cur).and_then(|t| t.open_mut()) {
                 if matches!(o.view, View::Browse) && matches!(self.page, Page::Main) {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        widgets::icon_button(ui, &mut self.icons, "system-help", 16.0, SEARCH_HELP, true).clicked();
+                        ui.add(self.icons.action(ui.ctx(), "system-help", 16.0)).on_hover_text(SEARCH_HELP);
                         let resp = ui.add(
                             egui::TextEdit::singleline(&mut o.search)
                                 .hint_text("Search (Ctrl+F)…")
@@ -1290,9 +1298,7 @@ impl KpApp {
                         }
                         if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                             // Select first result like KeePassXC
-                            o.scroll_to_selected = true;
-                            o.selected.clear();
-                            o.selected.push(Uuid::nil());
+                            o.select_first = true;
                         }
                         ui.add(self.icons.action(ui.ctx(), "system-search", 16.0));
                     });
@@ -1526,12 +1532,6 @@ impl KpApp {
     // File dialog results
     // --------------------------------------------------------------------------------------
 
-    fn on_file_cancelled(&mut self, action: FileAction) {
-        if let FileAction::WizardSave = action {
-            // return to wizard
-        }
-    }
-
     fn on_file_chosen(&mut self, ctx: &Context, action: FileAction, p: PathBuf) {
         match action {
             FileAction::OpenDatabase => self.open_path(&p),
@@ -1623,7 +1623,7 @@ impl KpApp {
                 }
             }
             FileAction::SaveAttachment(_, data) => {
-                let r = std::fs::write(&p, &data);
+                let r = write_private(&p, &data);
                 if let Some(o) = self.cur_open() {
                     match r {
                         Ok(()) => o.notify(format!("Saved {}", p.display()), MsgKind::Positive),
@@ -1822,7 +1822,7 @@ impl KpApp {
                 if let Some(u) = url {
                     let u = u.trim().to_string();
                     if !u.is_empty() {
-                        let full = if u.contains("://") || u.starts_with("cmd://") { u } else { format!("https://{u}") };
+                        let full = if u.contains("://") { u } else { format!("https://{u}") };
                         if let Some(cmd) = full.strip_prefix("cmd://") {
                             self.show_banner(format!("Command URLs are not executed for safety: {cmd}"), MsgKind::Warning);
                         } else {
@@ -1897,9 +1897,8 @@ impl KpApp {
             }
             Action::DeleteGroup => {
                 if let Some(o) = self.cur_open() {
-                    if o.group != o.db.root.uuid {
-                        let g = o.db.root.find_group(o.group).unwrap();
-                        let permanent = !o.db.meta.recycle_bin_enabled || o.db.is_in_recycle_bin_group(o.group);
+                    if let Some(g) = o.db.root.find_group(o.group).filter(|g| g.uuid != o.db.root.uuid) {
+                        let permanent = !o.db.meta.recycle_bin_enabled || o.db.is_in_recycle_bin_group(g.uuid);
                         self.modal = Some(Modal::DeleteGroup { uuid: g.uuid, name: g.name.clone(), permanent });
                     }
                 }
@@ -1952,12 +1951,14 @@ impl KpApp {
             Action::AppSettings => self.page = Page::AppSettings(Box::new(AppSettingsPage::new(&self.cfg))),
             Action::About => self.modal = Some(Modal::About),
             Action::Shortcuts => self.modal = Some(Modal::Shortcuts),
-            Action::SelectTab(i) => {
-                if i < self.tabs.len() {
-                    self.cur = i;
-                }
+            Action::NextTab if !self.tabs.is_empty() => self.cur = (self.cur + 1) % self.tabs.len(),
+            Action::PrevTab if !self.tabs.is_empty() => self.cur = (self.cur + self.tabs.len() - 1) % self.tabs.len(),
+            Action::NextTab | Action::PrevTab => {}
+            Action::CloseCurrent => {
+                self.close_tab(cur, false);
             }
-            Action::Banner(t, k) => self.show_banner(t, k),
+            Action::FocusSearch => self.search_focus_request = true,
+            Action::Minimize => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
             Action::FileDialog(fa) => self.open_file_dialog(fa),
         }
     }

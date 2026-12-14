@@ -572,11 +572,12 @@ fn run(cli: Cli) -> R<()> {
                     }
                 }
             } else {
-                let keys: Vec<&Attribute> = if all {
-                    e.attributes.iter().collect()
-                } else {
-                    e.attributes.iter().filter(|x| is_standard_attribute(&x.key)).collect()
-                };
+                // Standard fields first, in KeePassXC's order, then custom attributes (--all).
+                let mut keys: Vec<&Attribute> =
+                    STANDARD_ATTRIBUTES.iter().filter_map(|k| e.attributes.iter().find(|a| a.key == *k)).collect();
+                if all {
+                    keys.extend(e.custom_attributes());
+                }
                 for x in keys {
                     let v = if x.protected && !show_protected { "PROTECTED".to_string() } else { db.resolve(e, &x.value) };
                     println!("{}: {}", x.key, v);

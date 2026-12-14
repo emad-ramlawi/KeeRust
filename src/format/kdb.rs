@@ -1,7 +1,7 @@
 //! KeePass 1.x (.kdb) importer.
 
 use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, BlockEncrypt, KeyInit, KeyIvInit};
-use chrono::{TimeZone, Utc};
+use chrono::{Datelike, TimeZone, Utc};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -15,11 +15,12 @@ const SIG2: u32 = 0xB54B_FB65;
 const FLAG_RIJNDAEL: u32 = 2;
 const FLAG_TWOFISH: u32 = 8;
 
+/// Little-endian readers that return 0 for short/malformed fields instead of panicking.
 fn rd_u16(d: &[u8], p: usize) -> u16 {
-    u16::from_le_bytes([d[p], d[p + 1]])
+    d.get(p..p + 2).map(|b| u16::from_le_bytes([b[0], b[1]])).unwrap_or(0)
 }
 fn rd_u32(d: &[u8], p: usize) -> u32 {
-    u32::from_le_bytes(d[p..p + 4].try_into().unwrap())
+    d.get(p..p + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).unwrap_or(0)
 }
 
 fn packed_time(b: &[u8]) -> Option<Time> {
@@ -43,8 +44,9 @@ fn cstr(d: &[u8]) -> String {
     }
 }
 
+/// KeePass 1 uses 2999-12-28 23:59:59 for "never expires".
 fn never(t: &Time) -> bool {
-    t.format("%Y").to_string() == "2999"
+    t.year() == 2999
 }
 
 /// Import a KeePass 1 database. `password` may be None when only a key file is used.

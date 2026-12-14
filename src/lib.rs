@@ -10,5 +10,4 @@ pub mod error;
 pub mod format;
 pub mod install;
 
-pub const APP_NAME: &str = "KeePassXC";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

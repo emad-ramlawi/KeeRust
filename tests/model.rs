@@ -110,3 +110,33 @@ fn merge_newer_wins_and_new_entries_added() {
     assert_eq!(a.root.find_entry(eid).unwrap().password(), "newer");
     assert!(a.root.all_entries().iter().any(|e| e.title() == "Only in B"));
 }
+
+#[test]
+fn reference_cycle_does_not_overflow() {
+    let (mut db, gid, _) = db_with_entries();
+    let mut a = Entry::new();
+    let mut b = Entry::new();
+    let (ida, idb) = (a.uuid.simple().to_string(), b.uuid.simple().to_string());
+    a.set_value(PASSWORD, &format!("{{REF:P@I:{idb}}}"));
+    b.set_value(PASSWORD, &format!("{{REF:P@I:{ida}}}"));
+    let g = db.root.find_group_mut(gid).unwrap();
+    g.entries.push(a.clone());
+    g.entries.push(b);
+    // Must terminate (previously recursed until the stack overflowed).
+    let _ = db.resolve(&a, a.password());
+}
+
+#[test]
+fn merge_does_not_resurrect_deleted_entries() {
+    let (mut target, _, eid) = db_with_entries();
+    let source = target.clone();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert!(target.delete_entry(eid, true));
+    merge(&mut target, &source);
+    assert!(target.root.find_entry(eid).is_none());
+}
+
+#[test]
+fn tags_are_deduplicated() {
+    assert_eq!(parse_tags("a; b, a ;;b ; c"), vec!["a", "b", "c"]);
+}

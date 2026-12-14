@@ -145,7 +145,7 @@ impl Icons {
     ) -> Image<'static> {
         if let Some(u) = custom {
             if let Some(ci) = db.meta.custom_icon(u) {
-                if let Some(img) = self.custom(ctx, u, &ci.data.clone(), size) {
+                if let Some(img) = self.custom(ctx, u, &ci.data, size) {
                     return img;
                 }
             }

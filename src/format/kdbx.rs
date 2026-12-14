@@ -21,7 +21,6 @@ pub const SIG2_KDBX_PRE: u32 = 0xB54B_FB66;
 pub const SIG2_KDB1: u32 = 0xB54B_FB65;
 
 const H_END: u8 = 0;
-const H_COMMENT: u8 = 1;
 const H_CIPHER: u8 = 2;
 const H_COMPRESSION: u8 = 3;
 const H_MASTER_SEED: u8 = 4;
@@ -192,7 +191,6 @@ fn compress(data: &[u8]) -> Result<Vec<u8>> {
     Ok(e.finish()?)
 }
 
-/// Decrypt and parse a KDBX file.
 /// Cached result of the (slow) key derivation, so saving does not re-run the KDF.
 #[derive(Clone)]
 pub struct KdfCache {
@@ -208,6 +206,7 @@ impl KdfCache {
     }
 }
 
+/// Decrypt and parse a KDBX file.
 pub fn open(data: &[u8], key: &CompositeKey) -> Result<Database> {
     open_impl(data, key, None)
 }
@@ -258,7 +257,7 @@ fn open_impl(data: &[u8], key: &CompositeKey, cache: Option<&KdfCache>) -> Resul
 
     let xml_bytes: Zeroizing<Vec<u8>>;
     let mut inner_stream: InnerStream;
-    let mut header_binaries: Vec<(Vec<u8>, bool)> = vec![];
+    let mut header_binaries: Vec<Vec<u8>> = vec![];
 
     if v4 {
         let mut pos = hlen;
@@ -329,9 +328,8 @@ fn open_impl(data: &[u8], key: &CompositeKey, cache: Option<&KdfCache>) -> Resul
                 IH_END => break,
                 IH_STREAM_ID => stream_id = u32le(d)?,
                 IH_STREAM_KEY => stream_key = Zeroizing::new(d.to_vec()),
-                IH_BINARY if !d.is_empty() => {
-                    header_binaries.push((d[1..].to_vec(), d[0] & 1 == 1));
-                }
+                // First byte is the "protected" flag; the rest is the attachment.
+                IH_BINARY if !d.is_empty() => header_binaries.push(d[1..].to_vec()),
                 _ => {}
             }
         }
@@ -373,7 +371,7 @@ fn open_impl(data: &[u8], key: &CompositeKey, cache: Option<&KdfCache>) -> Resul
     }
 
     let doc = dom::parse(&xml_bytes, Some(&mut inner_stream))?;
-    let parsed = xml::read_document(&doc, v4, &header_binaries)?;
+    let parsed = xml::read_document(&doc, &header_binaries)?;
     if !v4 {
         if let Some(hh) = &parsed.header_hash {
             if !ct_eq(hh, &sha256(header_bytes)) {
@@ -389,7 +387,6 @@ fn open_impl(data: &[u8], key: &CompositeKey, cache: Option<&KdfCache>) -> Resul
         compression: compressed,
         public_custom_data: header.get(H_PUBLIC_CUSTOM_DATA).map(|d| d.to_vec()),
     };
-    let _ = H_COMMENT;
     Ok(Database {
         meta: parsed.meta,
         root: parsed.root,
@@ -410,7 +407,9 @@ fn push_field(out: &mut Vec<u8>, v4: bool, id: u8, data: &[u8]) {
     out.extend_from_slice(data);
 }
 
-/// Serialize and encrypt a database. Seeds/IVs/stream keys are re-randomized on every save.
+/// Serialize and encrypt a database. The master seed, IV and inner stream key are fresh on
+/// every save; the KDF salt is re-randomized only when the credentials or KDF settings change
+/// (otherwise the cached derived key is reused, like KeePassXC).
 pub fn save(db: &mut Database) -> Result<Vec<u8>> {
     if db.key.is_empty() {
         return Err(Error::Other("The database has no credentials set".into()));
@@ -497,9 +496,10 @@ pub fn save(db: &mut Database) -> Result<Vec<u8>> {
         };
         ih(IH_STREAM_ID, &INNER_STREAM_CHACHA20.to_le_bytes(), &mut plain);
         ih(IH_STREAM_KEY, &stream_key, &mut plain);
-        for (data, protect) in &pool.items {
+        for data in &pool.items {
+            // Flag 0x01 = "protected", which is what KeePassXC writes for every attachment.
             let mut d = Vec::with_capacity(data.len() + 1);
-            d.push(if *protect { 1 } else { 0 });
+            d.push(1);
             d.extend_from_slice(data);
             ih(IH_BINARY, &d, &mut plain);
         }
@@ -564,7 +564,7 @@ pub fn save(db: &mut Database) -> Result<Vec<u8>> {
 }
 
 /// Save atomically: write to a temp file in the same directory, fsync, then rename.
-/// Optionally keeps a backup copy of the previous file.
+/// Optionally keeps a backup copy of the previous file (`<name>.old.kdbx`, like KeePassXC).
 pub fn save_to_file(db: &mut Database, path: &std::path::Path, backup: bool) -> Result<()> {
     let data = save(db)?;
     // Verify we can read back what we wrote before touching the real file.
@@ -573,21 +573,22 @@ pub fn save_to_file(db: &mut Database, path: &std::path::Path, backup: bool) -> 
         return Err(Error::Other(format!("Internal error: written database failed verification: {e}")));
     }
     if backup && path.exists() {
-        let mut bak = path.as_os_str().to_owned();
-        bak.push(".old.kdbx");
-        let _ = std::fs::copy(path, std::path::PathBuf::from(bak));
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let _ = std::fs::copy(path, path.with_file_name(format!("{stem}.old.kdbx")));
     }
     let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
     let fname = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "db".into());
     let tmp = dir.join(format!(".{fname}.{}.tmp", std::process::id()));
     {
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).open(&tmp)?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(path).map(|m| m.permissions().mode()).unwrap_or(0o600);
-            let _ = f.set_permissions(std::fs::Permissions::from_mode(mode));
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            // Keep the existing file's permissions; new databases are private (0600).
+            opts.mode(std::fs::metadata(path).map(|m| m.permissions().mode() & 0o777).unwrap_or(0o600));
         }
+        let mut f = opts.open(&tmp)?;
         f.write_all(&data)?;
         f.sync_all()?;
     }
@@ -606,7 +607,7 @@ pub fn open_file(path: &std::path::Path, key: &CompositeKey) -> Result<Database>
 /// Import a plain KeePass XML export (as produced by KeePassXC "Export to XML").
 pub fn import_xml(xml_data: &[u8]) -> Result<Database> {
     let doc = dom::parse(xml_data, None)?;
-    let parsed = xml::read_document(&doc, false, &[])?;
+    let parsed = xml::read_document(&doc, &[])?;
     let mut db = Database::new("");
     db.meta = parsed.meta;
     db.root = parsed.root;
@@ -614,11 +615,11 @@ pub fn import_xml(xml_data: &[u8]) -> Result<Database> {
     Ok(db)
 }
 
-/// Export the database as unencrypted KeePass XML (KDBX 4 flavor).
+/// Export the database as unencrypted KeePass XML. Uses the KDBX 3 flavour (readable dates,
+/// attachments inline in Meta/Binaries), like KeePass 2.x XML exports.
 pub fn export_xml(db: &Database) -> Result<Vec<u8>> {
     let mut pool = BinaryPool::default();
     let ctx = XmlContext { v4: false, kdbx41: false };
-    // Plain XML keeps binaries inline in Meta/Binaries like KeePass 2.x XML exports.
     let doc = xml::write_document(&db.meta, &db.root, &db.deleted_objects, &ctx, &mut pool, None);
     dom::serialize(&doc, None)
 }

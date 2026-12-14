@@ -17,6 +17,8 @@ pub enum EditOutcome {
     Apply,
     Cancel,
     File(FileAction),
+    /// Copy a generated password through the app's auto-clearing clipboard.
+    Copy(String),
 }
 
 enum IconOutcome {
@@ -121,6 +123,11 @@ fn delete_custom_icon(db: &mut Database, u: Uuid) {
             g.custom_icon = None;
         }
         for e in &mut g.entries {
+            for item in e.history.iter_mut() {
+                if item.custom_icon == Some(u) {
+                    item.custom_icon = None;
+                }
+            }
             if e.custom_icon == Some(u) {
                 e.custom_icon = None;
             }
@@ -130,6 +137,28 @@ fn delete_custom_icon(db: &mut Database, u: Uuid) {
         }
     }
     walk(&mut db.root, u);
+}
+
+/// "Discard changes?" prompt. Some(true) = discard, Some(false) = keep editing.
+fn confirm_discard_dialog(ctx: &Context) -> Option<bool> {
+    let mut answer = None;
+    let m = egui::Modal::new(egui::Id::new("discard-changes")).show(ctx, |ui| {
+        ui.label(RichText::new("Discard changes?").strong().size(16.0));
+        ui.label("This entry has unsaved changes.");
+        ui.add_space(6.0);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui.button("Keep editing").clicked() {
+                answer = Some(false);
+            }
+            if ui.button("Discard").clicked() {
+                answer = Some(true);
+            }
+        });
+    });
+    if m.should_close() {
+        answer = Some(false);
+    }
+    answer
 }
 
 fn bottom_buttons(ui: &mut Ui, show_apply: bool, read_only: bool) -> EditOutcome {
@@ -179,6 +208,8 @@ pub struct EntryEditor {
     pub viewing_history: Option<Box<EntryEditor>>,
     read_only: bool,
     pub delete_icon: Option<Uuid>,
+    /// "Discard changes?" prompt is showing (Cancel/Escape with unsaved edits).
+    confirm_discard: bool,
 }
 
 impl EntryEditor {
@@ -209,7 +240,40 @@ impl EntryEditor {
             viewing_history: None,
             read_only: false,
             delete_icon: None,
+            confirm_discard: false,
         }
+    }
+
+    /// Read-only view of a history item.
+    fn history_view(entry: Entry) -> EntryEditor {
+        let header = format!("{} – {}", entry.title(), fmt_time(&entry.times.last_modification));
+        EntryEditor {
+            tags: entry.tags_string(),
+            original: entry.clone(),
+            entry,
+            is_new: false,
+            group: Uuid::nil(),
+            page: 0,
+            show_pw: false,
+            show_notes: true,
+            sel_attr: None,
+            attr_reveal: false,
+            sel_att: None,
+            rename_att: None,
+            sel_hist: None,
+            sel_assoc: None,
+            generator: None,
+            header,
+            usernames: vec![],
+            viewing_history: None,
+            read_only: true,
+            delete_icon: None,
+            confirm_discard: false,
+        }
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.is_new || self.entry != self.original || self.tags != self.original.tags_string()
     }
 
     pub fn add_attachment(&mut self, name: String, data: Vec<u8>) {
@@ -282,8 +346,20 @@ impl EntryEditor {
         if !matches!(b, EditOutcome::None) {
             out = b;
         }
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) && self.generator.is_none() {
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) && self.generator.is_none() && !self.confirm_discard {
             out = EditOutcome::Cancel;
+        }
+        // Never throw away edits silently (Escape is easy to hit, e.g. to close a popup).
+        if matches!(out, EditOutcome::Cancel) && !self.read_only && self.is_dirty() {
+            self.confirm_discard = true;
+            out = EditOutcome::None;
+        }
+        if self.confirm_discard {
+            match confirm_discard_dialog(ui.ctx()) {
+                Some(true) => out = EditOutcome::Cancel,
+                Some(false) => self.confirm_discard = false,
+                None => {}
+            }
         }
         // Generator popup
         let mut apply_pw = None;
@@ -301,7 +377,7 @@ impl EntryEditor {
             match res {
                 GenResult::Apply(p) => apply_pw = Some(p),
                 GenResult::Close => self.generator = None,
-                GenResult::Copy(p) => ui.ctx().copy_text(p),
+                GenResult::Copy(p) => out = EditOutcome::Copy(p),
                 GenResult::None => {}
             }
         }
@@ -498,21 +574,11 @@ impl EntryEditor {
                 .show(ui, |ui| {
                     ui.set_width(360.0);
                     ui.set_min_height(120.0);
+                    let mut finished_rename = false;
                     for (i, a) in self.entry.attachments.iter().enumerate() {
                         if let Some((ri, name)) = &mut self.rename_att {
                             if *ri == i {
-                                let r = ui.text_edit_singleline(name);
-                                if r.lost_focus() {
-                                    let new_name = name.trim().to_string();
-                                    let ok = !new_name.is_empty()
-                                        && !self.entry.attachments.iter().enumerate().any(|(j, x)| j != i && x.name == new_name);
-                                    let target = i;
-                                    self.rename_att = None;
-                                    if ok {
-                                        self.entry.attachments[target].name = new_name;
-                                    }
-                                    break;
-                                }
+                                finished_rename = ui.text_edit_singleline(name).lost_focus();
                                 continue;
                             }
                         }
@@ -533,6 +599,15 @@ impl EntryEditor {
                     }
                     if self.entry.attachments.is_empty() {
                         ui.label(RichText::new("No attachments").weak());
+                    }
+                    if finished_rename {
+                        if let Some((i, name)) = self.rename_att.take() {
+                            let name = name.trim().to_string();
+                            let taken = self.entry.attachments.iter().enumerate().any(|(j, x)| j != i && x.name == name);
+                            if !name.is_empty() && !taken {
+                                self.entry.attachments[i].name = name;
+                            }
+                        }
                     }
                 });
             ui.vertical(|ui| {
@@ -750,14 +825,7 @@ impl EntryEditor {
             }
         });
         if let Some(i) = show {
-            let h = self.entry.history[i].clone();
-            let mut ed = EntryEditor {
-                header: format!("{} ({})", h.title(), fmt_time(&h.times.last_modification)),
-                read_only: true,
-                ..EntryEditor::new(&Database::new(""), h, false, Uuid::nil())
-            };
-            ed.header = format!("{} – {}", ed.entry.title(), fmt_time(&ed.entry.times.last_modification));
-            self.viewing_history = Some(Box::new(ed));
+            self.viewing_history = Some(Box::new(EntryEditor::history_view(self.entry.history[i].clone())));
         }
         if let Some(i) = restore {
             let hist = self.entry.history.clone();
@@ -805,7 +873,10 @@ fn tri_state(ui: &mut Ui, id: &str, v: &mut Option<bool>) {
 }
 
 impl GroupEditor {
-    pub fn new(db: &Database, group: Group, is_new: bool, parent: Uuid) -> GroupEditor {
+    pub fn new(db: &Database, mut group: Group, is_new: bool, parent: Uuid) -> GroupEditor {
+        // Only the group's own properties are edited; children stay in the database.
+        group.groups.clear();
+        group.entries.clear();
         let path = db.root.path_to(parent).map(|p| p.join(" › ")).unwrap_or_default();
         let header = if is_new { format!("Add group › {path}") } else { path.to_string() };
         GroupEditor { delete_icon: None, group, is_new, parent, page: 0, header }
@@ -959,6 +1030,7 @@ impl KpApp {
         match outcome {
             EditOutcome::None => {}
             EditOutcome::File(fa) => self.open_file_dialog(fa),
+            EditOutcome::Copy(p) => self.copy(ctx, &p, "Password"),
             EditOutcome::Cancel => {
                 if let Some(o) = self.tabs[cur].open_mut() {
                     o.view = View::Browse;
@@ -1020,7 +1092,7 @@ impl KpApp {
             }
         }
         match outcome {
-            EditOutcome::None => {}
+            EditOutcome::None | EditOutcome::Copy(_) => {}
             EditOutcome::File(fa) => self.open_file_dialog(fa),
             EditOutcome::Cancel => {
                 if let Some(o) = self.tabs[cur].open_mut() {
@@ -1048,12 +1120,14 @@ impl KpApp {
                             o.group = uuid;
                             changed = true;
                         } else if let Some(existing) = o.db.root.find_group_mut(g.uuid) {
-                            g.times.last_modification = now();
                             // keep children as they are in the database
                             g.groups = std::mem::take(&mut existing.groups);
                             g.entries = std::mem::take(&mut existing.entries);
+                            if g != *existing {
+                                g.times.last_modification = now();
+                                changed = true;
+                            }
                             *existing = g;
-                            changed = true;
                         }
                         if close {
                             o.view = View::Browse;

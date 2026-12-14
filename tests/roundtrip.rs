@@ -92,3 +92,25 @@ fn keyfile_only_and_combined() {
     both.set_password(Some("x"));
     assert!(kdbx::open(&bytes, &both).is_err());
 }
+
+#[test]
+fn invalid_xml_chars_are_stripped_on_save() {
+    let mut db = sample_db();
+    db.settings.kdf = Kdf::Aes { rounds: 10, seed: vec![0; 32], kdbx4: true };
+    let e = &mut db.root.groups[0].entries[0];
+    e.set_value(NOTES, "bell\u{7}tab\tok");
+    e.set_value(TITLE, "ctrl\u{1}title");
+    let bytes = kdbx::save(&mut db).unwrap();
+    let back = kdbx::open(&bytes, &CompositeKey::new().with_password("test")).unwrap();
+    let b = &back.root.groups[0].entries[0];
+    assert_eq!(b.notes(), "belltab\tok");
+    assert_eq!(b.title(), "ctrltitle");
+}
+
+#[test]
+fn absurd_argon2_parameters_are_rejected() {
+    let kdf = Kdf::Argon2 { id: true, salt: vec![1; 32], memory: 1 << 62, iterations: 1, parallelism: 1, version: 0x13 };
+    assert!(kdf.transform(&[0; 32]).is_err());
+    let kdf = Kdf::Argon2 { id: true, salt: vec![1; 32], memory: 1 << 20, iterations: u64::MAX, parallelism: 1, version: 0x13 };
+    assert!(kdf.transform(&[0; 32]).is_err());
+}

@@ -92,7 +92,7 @@ pub fn quality_color(q: Quality, dark: bool) -> Color32 {
 
 /// Thin password-quality bar like KeePassXC's password widget.
 pub fn quality_bar(ui: &mut Ui, password: &str, width: f32) {
-    let ent = health::entropy(password);
+    let ent = health::entropy_cached(password);
     let q = Quality::from_score(ent);
     let dark = ui.visuals().dark_mode;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 4.0), Sense::hover());

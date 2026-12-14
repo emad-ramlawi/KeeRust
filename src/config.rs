@@ -64,18 +64,15 @@ pub struct Config {
     // General → Startup
     pub open_previous_databases: bool,
     pub remember_last_key_files: bool,
-    pub single_instance: bool,
     // General → File management
     pub auto_save_after_every_change: bool,
     pub auto_save_on_exit: bool,
-    pub auto_save_non_data_changes: bool,
     pub backup_before_save: bool,
     pub auto_reload_on_change: bool,
     // General → Entry management
     pub use_group_icon_on_entry_creation: bool,
     pub minimize_on_copy: bool,
     pub minimize_on_open_url: bool,
-    pub hide_window_on_copy: bool,
     pub double_click_action: DoubleClickAction,
     // General → User interface
     pub theme: Theme,
@@ -96,7 +93,6 @@ pub struct Config {
     pub lock_after_idle: bool,
     pub lock_after_idle_secs: u32,
     pub lock_on_minimize: bool,
-    pub passwords_hidden_by_default: bool,
     pub passwords_preview_hidden: bool,
     pub hide_notes: bool,
     pub search_case_sensitive: bool,
@@ -110,9 +106,6 @@ pub struct Config {
     pub last_open_files: Vec<PathBuf>,
     pub last_key_files: Vec<(PathBuf, PathBuf)>,
     pub last_dir: Option<PathBuf>,
-    pub window_size: Option<(f32, f32)>,
-    pub splitter_left: f32,
-    pub splitter_preview: f32,
 }
 
 impl Default for Config {
@@ -120,16 +113,13 @@ impl Default for Config {
         Config {
             open_previous_databases: true,
             remember_last_key_files: true,
-            single_instance: true,
             auto_save_after_every_change: true,
             auto_save_on_exit: true,
-            auto_save_non_data_changes: true,
             backup_before_save: false,
             auto_reload_on_change: true,
             use_group_icon_on_entry_creation: true,
             minimize_on_copy: false,
             minimize_on_open_url: false,
-            hide_window_on_copy: false,
             double_click_action: DoubleClickAction::Edit,
             theme: Theme::Automatic,
             show_toolbar: true,
@@ -148,7 +138,6 @@ impl Default for Config {
             lock_after_idle: false,
             lock_after_idle_secs: 240,
             lock_on_minimize: false,
-            passwords_hidden_by_default: true,
             passwords_preview_hidden: true,
             hide_notes: false,
             search_case_sensitive: false,
@@ -160,9 +149,6 @@ impl Default for Config {
             last_open_files: vec![],
             last_key_files: vec![],
             last_dir: None,
-            window_size: None,
-            splitter_left: 220.0,
-            splitter_preview: 210.0,
         }
     }
 }

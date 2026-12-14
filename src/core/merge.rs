@@ -74,6 +74,12 @@ pub fn merge(target: &mut Database, source: &Database) -> MergeReport {
         let dest_group = src_parent.get(&se.uuid).copied().unwrap_or(troot);
         match target.root.find_entry(se.uuid).cloned() {
             None => {
+                // Don't resurrect entries that were deleted here after their last change.
+                let deleted_here =
+                    target.deleted_objects.iter().any(|d| d.uuid == se.uuid && d.deletion_time >= se.times.last_modification);
+                if deleted_here {
+                    continue;
+                }
                 if let Some(g) = target.root.find_group_mut(dest_group) {
                     g.entries.push(se.clone());
                 } else {

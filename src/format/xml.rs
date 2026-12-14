@@ -2,6 +2,7 @@
 
 use base64::Engine;
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 use super::dom::Node;
@@ -12,19 +13,21 @@ const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STA
 /// Seconds between 0001-01-01 and 1970-01-01.
 const EPOCH_OFFSET: i64 = 62_135_596_800;
 
-/// Binary pool shared between the XML and the (inner) header.
+/// Attachment pool shared between the XML and the (inner) header, deduplicated by content.
 #[derive(Default)]
 pub struct BinaryPool {
-    pub items: Vec<(Vec<u8>, bool)>,
+    pub items: Vec<Vec<u8>>,
+    index: HashMap<[u8; 32], usize>,
 }
 
 impl BinaryPool {
-    pub fn add(&mut self, data: &[u8], protect: bool) -> usize {
-        if let Some(i) = self.items.iter().position(|(d, _)| d == data) {
-            return i;
-        }
-        self.items.push((data.to_vec(), protect));
-        self.items.len() - 1
+    /// Add `data` (if not already present) and return its index.
+    pub fn add(&mut self, data: &[u8]) -> usize {
+        let items = &mut self.items;
+        *self.index.entry(crate::crypto::sha256(data)).or_insert_with(|| {
+            items.push(data.to_vec());
+            items.len() - 1
+        })
     }
 }
 
@@ -37,12 +40,12 @@ pub struct XmlContext {
 // Parsing helpers
 // ---------------------------------------------------------------------------------------------
 
-pub fn parse_time(s: &str, v4_hint: bool) -> Option<Time> {
+/// Parse a KDBX time: base64 seconds since year 1 (KDBX 4) or ISO 8601 (KDBX 3 / XML).
+pub fn parse_time(s: &str) -> Option<Time> {
     let s = s.trim();
     if s.is_empty() {
         return None;
     }
-    let _ = v4_hint;
     if !s.contains(':') {
         if let Ok(b) = B64.decode(s.as_bytes()) {
             if b.len() == 8 {
@@ -140,15 +143,15 @@ pub struct ParsedXml {
     pub header_hash: Option<Vec<u8>>,
 }
 
-pub fn read_document(doc: &Node, v4: bool, header_binaries: &[(Vec<u8>, bool)]) -> Result<ParsedXml> {
+pub fn read_document(doc: &Node, header_binaries: &[Vec<u8>]) -> Result<ParsedXml> {
     if doc.name != "KeePassFile" {
         return Err(Error::Xml("Root element is not KeePassFile".into()));
     }
     let meta_node = doc.child("Meta").ok_or_else(|| Error::Xml("missing Meta".into()))?;
 
     // KDBX 3 keeps binaries in Meta/Binaries
-    let mut pool: Vec<(Vec<u8>, bool)> = header_binaries.to_vec();
-    let mut id_map: std::collections::HashMap<String, usize> = Default::default();
+    let mut pool: Vec<Vec<u8>> = header_binaries.to_vec();
+    let mut id_map: HashMap<String, usize> = HashMap::new();
     if let Some(bins) = meta_node.child("Binaries") {
         for bn in bins.children_named("Binary") {
             let id = bn.attr("ID").unwrap_or("").to_string();
@@ -164,56 +167,49 @@ pub fn read_document(doc: &Node, v4: bool, header_binaries: &[(Vec<u8>, bool)]) 
                 data = out;
             }
             id_map.insert(id, pool.len());
-            pool.push((data, bn.protect));
+            pool.push(data);
         }
     }
+    // KDBX 3 references Meta/Binaries IDs; KDBX 4 references inner-header binaries by index.
     let resolve_ref = |r: &str| -> Option<Vec<u8>> {
-        if let Some(i) = id_map.get(r) {
-            return pool.get(*i).map(|x| x.0.clone());
-        }
-        let i: usize = r.parse().ok()?;
-        if !id_map.is_empty() {
-            return None;
-        }
-        pool.get(i).map(|x| x.0.clone())
+        let i = if id_map.is_empty() { r.parse().ok()? } else { *id_map.get(r)? };
+        pool.get(i).cloned()
     };
 
-    let meta = read_meta(meta_node, v4);
+    let meta = read_meta(meta_node);
     let header_hash = meta_node.child_text("HeaderHash").and_then(|s| B64.decode(s.trim().as_bytes()).ok());
 
     let root_node = doc.child("Root").ok_or_else(|| Error::Xml("missing Root".into()))?;
     let group_node = root_node.child("Group").ok_or_else(|| Error::Xml("missing root group".into()))?;
-    let root = read_group(group_node, v4, &resolve_ref);
+    let root = read_group(group_node, &resolve_ref);
     let mut deleted = vec![];
     if let Some(d) = root_node.child("DeletedObjects") {
         for o in d.children_named("DeletedObject") {
             if let Some(u) = o.child_text("UUID").and_then(parse_uuid) {
-                deleted.push(DeletedObject {
-                    uuid: u,
-                    deletion_time: o.child_text("DeletionTime").and_then(|t| parse_time(t, v4)).unwrap_or_else(now),
-                });
+                deleted
+                    .push(DeletedObject { uuid: u, deletion_time: o.child_text("DeletionTime").and_then(parse_time).unwrap_or_else(now) });
             }
         }
     }
     Ok(ParsedXml { meta, root, deleted, header_hash })
 }
 
-fn read_custom_data(n: Option<&Node>, v4: bool) -> Vec<CustomDataItem> {
+fn read_custom_data(n: Option<&Node>) -> Vec<CustomDataItem> {
     let mut v = vec![];
     if let Some(n) = n {
         for item in n.children_named("Item") {
             v.push(CustomDataItem {
                 key: item.child_text("Key").unwrap_or("").to_string(),
                 value: item.child_text("Value").unwrap_or("").to_string(),
-                last_modified: item.child_text("LastModificationTime").and_then(|t| parse_time(t, v4)),
+                last_modified: item.child_text("LastModificationTime").and_then(parse_time),
             });
         }
     }
     v
 }
 
-fn read_meta(m: &Node, v4: bool) -> Metadata {
-    let t = |name: &str| m.child_text(name).and_then(|s| parse_time(s, v4));
+fn read_meta(m: &Node) -> Metadata {
+    let t = |name: &str| m.child_text(name).and_then(parse_time);
     let s = |name: &str| m.child_text(name).unwrap_or("").to_string();
     let mut meta = Metadata { generator: s("Generator"), ..Metadata::default() };
     meta.settings_changed = t("SettingsChanged");
@@ -245,7 +241,7 @@ fn read_meta(m: &Node, v4: bool) -> Metadata {
                     uuid: u,
                     data: B64.decode(icon.child_text("Data").unwrap_or("").trim().as_bytes()).unwrap_or_default(),
                     name: icon.child_text("Name").unwrap_or("").to_string(),
-                    last_modified: icon.child_text("LastModificationTime").and_then(|x| parse_time(x, v4)),
+                    last_modified: icon.child_text("LastModificationTime").and_then(parse_time),
                 });
             }
         }
@@ -259,14 +255,14 @@ fn read_meta(m: &Node, v4: bool) -> Metadata {
     meta.last_top_visible_group = m.child_text("LastTopVisibleGroup").and_then(parse_uuid);
     meta.history_max_items = num(m.child_text("HistoryMaxItems"), DEFAULT_HISTORY_MAX_ITEMS);
     meta.history_max_size = num(m.child_text("HistoryMaxSize"), DEFAULT_HISTORY_MAX_SIZE);
-    meta.custom_data = read_custom_data(m.child("CustomData"), v4);
+    meta.custom_data = read_custom_data(m.child("CustomData"));
     meta
 }
 
-fn read_times(n: Option<&Node>, v4: bool) -> Times {
+fn read_times(n: Option<&Node>) -> Times {
     let mut t = Times::default();
     if let Some(n) = n {
-        let g = |name: &str| n.child_text(name).and_then(|s| parse_time(s, v4));
+        let g = |name: &str| n.child_text(name).and_then(parse_time);
         if let Some(x) = g("CreationTime") {
             t.creation = x;
         }
@@ -288,14 +284,14 @@ fn read_times(n: Option<&Node>, v4: bool) -> Times {
     t
 }
 
-fn read_group(n: &Node, v4: bool, bin: &dyn Fn(&str) -> Option<Vec<u8>>) -> Group {
+fn read_group(n: &Node, bin: &dyn Fn(&str) -> Option<Vec<u8>>) -> Group {
     let mut g = Group::new("");
     g.uuid = n.child_text("UUID").and_then(parse_uuid).unwrap_or_else(Uuid::new_v4);
     g.name = n.child_text("Name").unwrap_or("").to_string();
     g.notes = n.child_text("Notes").unwrap_or("").to_string();
     g.icon_id = num(n.child_text("IconID"), DEFAULT_GROUP_ICON);
     g.custom_icon = n.child_text("CustomIconUUID").and_then(parse_uuid);
-    g.times = read_times(n.child("Times"), v4);
+    g.times = read_times(n.child("Times"));
     g.is_expanded = parse_bool(n.child_text("IsExpanded"), true);
     g.default_auto_type_sequence = n.child_text("DefaultAutoTypeSequence").unwrap_or("").to_string();
     g.enable_auto_type = parse_opt_bool(n.child_text("EnableAutoType"));
@@ -303,18 +299,18 @@ fn read_group(n: &Node, v4: bool, bin: &dyn Fn(&str) -> Option<Vec<u8>>) -> Grou
     g.last_top_visible_entry = n.child_text("LastTopVisibleEntry").and_then(parse_uuid);
     g.tags = n.child_text("Tags").unwrap_or("").to_string();
     g.previous_parent = n.child_text("PreviousParentGroup").and_then(parse_uuid);
-    g.custom_data = read_custom_data(n.child("CustomData"), v4);
+    g.custom_data = read_custom_data(n.child("CustomData"));
     for c in &n.children {
         match c.name.as_str() {
-            "Group" => g.groups.push(read_group(c, v4, bin)),
-            "Entry" => g.entries.push(read_entry(c, v4, bin)),
+            "Group" => g.groups.push(read_group(c, bin)),
+            "Entry" => g.entries.push(read_entry(c, bin)),
             _ => {}
         }
     }
     g
 }
 
-fn read_entry(n: &Node, v4: bool, bin: &dyn Fn(&str) -> Option<Vec<u8>>) -> Entry {
+fn read_entry(n: &Node, bin: &dyn Fn(&str) -> Option<Vec<u8>>) -> Entry {
     let mut e = Entry::new();
     e.attributes.clear();
     e.uuid = n.child_text("UUID").and_then(parse_uuid).unwrap_or_else(Uuid::new_v4);
@@ -326,7 +322,7 @@ fn read_entry(n: &Node, v4: bool, bin: &dyn Fn(&str) -> Option<Vec<u8>>) -> Entr
     e.tags = parse_tags(n.child_text("Tags").unwrap_or(""));
     e.quality_check = parse_bool(n.child_text("QualityCheck"), true);
     e.previous_parent = n.child_text("PreviousParentGroup").and_then(parse_uuid);
-    e.times = read_times(n.child("Times"), v4);
+    e.times = read_times(n.child("Times"));
     for s in n.children_named("String") {
         let key = s.child_text("Key").unwrap_or("").to_string();
         let (value, protected) = match s.child("Value") {
@@ -364,10 +360,10 @@ fn read_entry(n: &Node, v4: bool, bin: &dyn Fn(&str) -> Option<Vec<u8>>) -> Entr
             });
         }
     }
-    e.custom_data = read_custom_data(n.child("CustomData"), v4);
+    e.custom_data = read_custom_data(n.child("CustomData"));
     if let Some(h) = n.child("History") {
         for he in h.children_named("Entry") {
-            e.history.push(read_entry(he, v4, bin));
+            e.history.push(read_entry(he, bin));
         }
     }
     e
@@ -406,15 +402,10 @@ pub fn write_document(
     pool: &mut BinaryPool,
     header_hash: Option<&[u8]>,
 ) -> Node {
-    // Collect binaries first so that (for KDBX 3) Meta/Binaries can be written before Root.
+    // Collect attachments first so that (for KDBX 3) Meta/Binaries can be written before Root.
     for e in root.all_entries() {
-        for a in &e.attachments {
-            pool.add(&a.data, false);
-        }
-        for h in &e.history {
-            for a in &h.attachments {
-                pool.add(&a.data, false);
-            }
+        for a in e.attachments.iter().chain(e.history.iter().flat_map(|h| &h.attachments)) {
+            pool.add(&a.data);
         }
     }
     let mut doc = Node::new("KeePassFile");
@@ -511,14 +502,9 @@ fn write_meta(m: &Metadata, ctx: &XmlContext, pool: &BinaryPool, header_hash: Op
     n.add("HistoryMaxSize", m.history_max_size.to_string());
     if !v4 {
         let mut bins = Node::new("Binaries");
-        for (i, (data, protect)) in pool.items.iter().enumerate() {
+        for (i, data) in pool.items.iter().enumerate() {
             let mut bn = Node::new("Binary").with_attr("ID", &i.to_string());
-            if *protect {
-                bn.protect = true;
-                bn.raw = Some(data.clone());
-            } else {
-                bn.text = B64.encode(data);
-            }
+            bn.text = B64.encode(data);
             bins.children.push(bn);
         }
         n.children.push(bins);
@@ -539,7 +525,7 @@ fn write_times(t: &Times, v4: bool) -> Node {
     n
 }
 
-fn write_group(g: &Group, ctx: &XmlContext, pool: &BinaryPool) -> Node {
+fn write_group(g: &Group, ctx: &XmlContext, pool: &mut BinaryPool) -> Node {
     let mut n = Node::new("Group");
     n.add("UUID", uuid_b64(&g.uuid));
     n.add("Name", g.name.clone());
@@ -574,7 +560,7 @@ fn write_group(g: &Group, ctx: &XmlContext, pool: &BinaryPool) -> Node {
     n
 }
 
-fn write_entry(e: &Entry, ctx: &XmlContext, pool: &BinaryPool, with_history: bool) -> Node {
+fn write_entry(e: &Entry, ctx: &XmlContext, pool: &mut BinaryPool, with_history: bool) -> Node {
     let mut n = Node::new("Entry");
     n.add("UUID", uuid_b64(&e.uuid));
     n.add("IconID", e.icon_id.to_string());
@@ -603,7 +589,7 @@ fn write_entry(e: &Entry, ctx: &XmlContext, pool: &BinaryPool, with_history: boo
         n.children.push(s);
     }
     for a in &e.attachments {
-        let idx = pool.items.iter().position(|(d, _)| *d == a.data).unwrap_or(0);
+        let idx = pool.add(&a.data);
         let mut bn = Node::new("Binary");
         bn.add("Key", a.name.clone());
         bn.children.push(Node::new("Value").with_attr("Ref", &idx.to_string()));

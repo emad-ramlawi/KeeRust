@@ -18,13 +18,11 @@ pub mod widgets;
 use std::path::PathBuf;
 
 pub fn run(files: Vec<PathBuf>) -> eframe::Result<()> {
-    let cfg = kpxc::config::Config::load();
-    let size = cfg.window_size.unwrap_or((1100.0, 720.0));
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("KeePassXC")
             .with_app_id(kpxc::install::APP_ID)
-            .with_inner_size([size.0, size.1])
+            .with_inner_size([1100.0, 720.0])
             .with_min_inner_size([760.0, 480.0])
             .with_icon(std::sync::Arc::new(icons::window_icon()))
             .with_drag_and_drop(true),

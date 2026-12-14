@@ -6,6 +6,8 @@
 use base64::Engine;
 use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
+use std::borrow::Cow;
+use zeroize::Zeroize;
 
 use crate::crypto::InnerStream;
 use crate::error::{Error, Result};
@@ -22,12 +24,22 @@ pub struct Node {
     pub protect: bool,
 }
 
+/// The DOM holds decrypted values while loading/saving; wipe them when it is dropped.
+impl Drop for Node {
+    fn drop(&mut self) {
+        self.text.zeroize();
+        if let Some(r) = &mut self.raw {
+            r.zeroize();
+        }
+    }
+}
+
 impl Node {
     pub fn new(name: &str) -> Node {
-        Node { name: name.to_string(), ..Default::default() }
+        Node::text(name, String::new())
     }
     pub fn text(name: &str, text: impl Into<String>) -> Node {
-        Node { name: name.to_string(), text: text.into(), ..Default::default() }
+        Node { name: name.to_string(), attrs: vec![], children: vec![], text: text.into(), raw: None, protect: false }
     }
     pub fn attr(&self, name: &str) -> Option<&str> {
         self.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
@@ -45,17 +57,24 @@ impl Node {
     pub fn child_text(&self, name: &str) -> Option<&str> {
         self.child(name).map(|c| c.text.as_str())
     }
-    pub fn push(&mut self, n: Node) -> &mut Node {
-        self.children.push(n);
-        self.children.last_mut().unwrap()
-    }
     pub fn add(&mut self, name: &str, text: impl Into<String>) {
         self.children.push(Node::text(name, text));
     }
 }
 
-fn local_name(n: &[u8]) -> String {
+fn utf8(n: &[u8]) -> String {
     String::from_utf8_lossy(n).into_owned()
+}
+
+/// Drop characters that XML 1.0 does not allow (KeePassXC does the same before writing),
+/// otherwise a stray control character would make the file unreadable for other clients.
+fn xml10_safe(s: &str) -> Cow<'_, str> {
+    let allowed = |c: char| matches!(c, '\t' | '\n' | '\r') || (c >= ' ' && c != '\u{FFFE}' && c != '\u{FFFF}');
+    if s.chars().all(allowed) {
+        Cow::Borrowed(s)
+    } else {
+        Cow::Owned(s.chars().filter(|c| allowed(*c)).collect())
+    }
 }
 
 /// Parse an XML document, decrypting protected values with `stream`.
@@ -68,9 +87,9 @@ pub fn parse(xml: &[u8], mut stream: Option<&mut InnerStream>) -> Result<Node> {
     loop {
         match reader.read_event_into(&mut buf)? {
             Event::Start(e) => {
-                let mut n = Node::new(&local_name(e.name().as_ref()));
+                let mut n = Node::new(&utf8(e.name().as_ref()));
                 for a in e.attributes().flatten() {
-                    let k = local_name(a.key.as_ref());
+                    let k = utf8(a.key.as_ref());
                     let v = a.unescape_value().map_err(|e| Error::Xml(e.to_string()))?.into_owned();
                     n.attrs.push((k, v));
                 }
@@ -117,11 +136,11 @@ pub fn parse(xml: &[u8], mut stream: Option<&mut InnerStream>) -> Result<Node> {
         }
         buf.clear();
     }
-    let doc = stack.pop().ok_or_else(|| Error::Xml("empty XML".into()))?;
+    let mut doc = stack.pop().ok_or_else(|| Error::Xml("empty XML".into()))?;
     if !stack.is_empty() {
         return Err(Error::Xml("unexpected end of XML".into()));
     }
-    doc.children.into_iter().find(|c| !c.name.starts_with('#')).ok_or_else(|| Error::Xml("no root element".into()))
+    std::mem::take(&mut doc.children).into_iter().next().ok_or_else(|| Error::Xml("no root element".into()))
 }
 
 /// Serialize a DOM. If `stream` is given, protected values are encrypted (Protected="True"),
@@ -138,15 +157,15 @@ pub fn serialize(root: &Node, mut stream: Option<&mut InnerStream>) -> Result<Ve
 fn write_node(w: &mut Writer<Vec<u8>>, n: &Node, stream: &mut Option<&mut InnerStream>) -> Result<()> {
     let mut start = BytesStart::new(n.name.as_str());
     for (k, v) in &n.attrs {
-        start.push_attribute((k.as_str(), v.as_str()));
+        start.push_attribute((k.as_str(), xml10_safe(v).as_ref()));
     }
-    let mut text = n.text.clone();
+    let mut text: Cow<'_, str> = xml10_safe(&n.text);
     if n.protect {
         match stream.as_deref_mut() {
             Some(s) => {
-                let mut data = n.raw.clone().unwrap_or_else(|| n.text.as_bytes().to_vec());
+                let mut data = zeroize::Zeroizing::new(n.raw.clone().unwrap_or_else(|| text.as_bytes().to_vec()));
                 s.apply(&mut data);
-                text = base64::engine::general_purpose::STANDARD.encode(&data);
+                text = Cow::Owned(base64::engine::general_purpose::STANDARD.encode(&data[..]));
                 start.push_attribute(("Protected", "True"));
             }
             None => start.push_attribute(("ProtectInMemory", "True")),

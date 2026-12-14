@@ -44,6 +44,7 @@ pub struct CsvImportDlg {
     error: Option<String>,
 }
 
+/// Credentials for a second file (Merge / KeePass 1 import). `submitted` starts the job.
 pub struct CredDlg {
     kdb: bool,
     path: PathBuf,
@@ -51,8 +52,7 @@ pub struct CredDlg {
     show_pw: bool,
     keyfile: Option<PathBuf>,
     same: bool,
-    busy: bool,
-    error: Option<String>,
+    submitted: bool,
 }
 
 pub struct TotpSetup {
@@ -124,8 +124,7 @@ impl Modal {
             show_pw: false,
             keyfile: None,
             same: false,
-            busy: false,
-            error: None,
+            submitted: false,
         }))
     }
     pub fn merge(path: PathBuf) -> Modal {
@@ -136,8 +135,7 @@ impl Modal {
             show_pw: false,
             keyfile: None,
             same: true,
-            busy: false,
-            error: None,
+            submitted: false,
         }))
     }
     pub fn csv_import(path: PathBuf, data: Vec<u8>) -> Modal {
@@ -234,6 +232,7 @@ impl KpApp {
         let cur = self.cur;
         let mut follow_up: Vec<Action> = vec![];
         let mut file: Option<FileAction> = None;
+        let mut imported: Option<Database> = None;
 
         let resp = egui::Modal::new(egui::Id::new("kpxc-modal")).show(ctx, |ui| {
             match &mut modal {
@@ -463,10 +462,11 @@ impl KpApp {
                 }
                 Modal::ShowTotp(u) => {
                     ui.set_width(340.0);
-                    let e = self.tabs.get(cur).and_then(|t| t.open()).and_then(|o| o.db.root.find_entry(*u)).cloned();
-                    match e.as_ref().and_then(TotpSettings::from_entry) {
-                        Some(t) => {
-                            title_row(ui, &mut self.icons, "totp", &format!("Timed Password – {}", e.as_ref().map(|e| e.title()).unwrap_or("")));
+                    let e = self.tabs.get(cur).and_then(|t| t.open()).and_then(|o| o.db.root.find_entry(*u));
+                    let info = e.and_then(|e| TotpSettings::from_entry(e).map(|t| (t, e.title().to_string())));
+                    match info {
+                        Some((t, title)) => {
+                            title_row(ui, &mut self.icons, "totp", &format!("Timed Password – {title}"));
                             let code = t.generate_now();
                             let rem = t.remaining_secs();
                             ui.vertical_centered(|ui| {
@@ -489,12 +489,13 @@ impl KpApp {
                     }
                 }
                 Modal::TotpQr(u, tex) => {
-                    let e = self.tabs.get(cur).and_then(|t| t.open()).and_then(|o| o.db.root.find_entry(*u)).cloned();
-                    match e.as_ref().and_then(|e| TotpSettings::from_entry(e).map(|t| (t, e))) {
-                        Some((t, e)) => {
-                            title_row(ui, &mut self.icons, "qrcode", &format!("TOTP QR Code – {}", e.title()));
+                    let e = self.tabs.get(cur).and_then(|t| t.open()).and_then(|o| o.db.root.find_entry(*u));
+                    let info = e.and_then(|e| TotpSettings::from_entry(e).map(|t| (t.to_uri(e.title(), e.username()), e.title().to_string())));
+                    match info {
+                        Some((uri, title)) => {
+                            title_row(ui, &mut self.icons, "qrcode", &format!("TOTP QR Code – {title}"));
                             if tex.is_none() {
-                                *tex = qr_texture(ui.ctx(), &t.to_uri(e.title(), e.username()));
+                                *tex = qr_texture(ui.ctx(), &uri);
                             }
                             ui.vertical_centered(|ui| {
                                 if let Some(tx) = tex {
@@ -619,21 +620,18 @@ impl KpApp {
                 Modal::CsvImport(d) => {
                     let (k, db) = csv_ui(ui, &mut self.icons, d);
                     keep = k;
-                    if let Some(db) = db {
-                        follow_up.push(Action::Banner(String::new(), MsgKind::Info));
-                        self.pending_import = Some(db);
-                    }
+                    imported = db;
                 }
             }
         });
         if resp.should_close() {
             keep = false;
         }
-        // Merge / KDB1 dialogs start background jobs when confirmed
+        // Merge / KDB1 dialogs start a background job once submitted (the KDF takes a while).
+        let target_tab = self.tabs.get(cur).map(|t| t.id).unwrap_or(0);
         if let Modal::Merge(d) | Modal::Kdb1(d) = &mut modal {
-            if d.busy {
-                let is_merge = matches!(modal, Modal::Merge(_));
-                let (Modal::Merge(d) | Modal::Kdb1(d)) = &mut modal else { unreachable!() };
+            if d.submitted {
+                let is_merge = !d.kdb;
                 let path = d.path.clone();
                 let password = std::mem::take(&mut d.password);
                 let keyfile = d.keyfile.clone();
@@ -658,7 +656,7 @@ impl KpApp {
                                 }
                             };
                             let db = kdbx::open_cached(&data, &key, cache.as_ref()).map_err(|e| e.to_string())?;
-                            Ok(JobResult::MergeSource(db))
+                            Ok(JobResult::MergeSource(target_tab, db))
                         } else {
                             let kf = match &keyfile {
                                 Some(k) => Some(std::fs::read(k).map_err(|e| e.to_string())?),
@@ -672,7 +670,7 @@ impl KpApp {
                     })();
                     let _ = tx.send(r.unwrap_or_else(|e| JobResult::Failed(format!("Error: {e}"))));
                 });
-                self.jobs.push(("job".into(), rx));
+                self.jobs.push(rx);
                 keep = false;
             }
         }
@@ -682,15 +680,10 @@ impl KpApp {
         if let Some(f) = file {
             self.open_file_dialog(f);
         }
-        if let Some(db) = self.pending_import.take() {
+        if let Some(db) = imported {
             self.modal = Some(Modal::set_credentials_for_import(db, "CSV file"));
         }
-        for a in follow_up {
-            match a {
-                Action::Banner(s, _) if s.is_empty() => {}
-                a => self.actions.push(a),
-            }
-        }
+        self.actions.extend(follow_up);
     }
 
     /// File dialog results that belong to a modal.
@@ -750,7 +743,7 @@ impl KpApp {
             };
             let _ = tx.send(res);
         });
-        self.jobs.push(("Creating database…".into(), rx));
+        self.jobs.push(rx);
         self.show_banner("Creating database (calibrating key derivation)…", MsgKind::Info);
     }
 }
@@ -960,7 +953,7 @@ fn cred_ui(ui: &mut Ui, icons: &mut Icons, d: &mut CredDlg, file: &mut Option<Fi
             form_label(ui, "Password:");
             let (r, _) = widgets::password_field(ui, icons, &mut d.password, &mut d.show_pw, "", false, 360.0);
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                d.busy = true;
+                d.submitted = true;
             }
             ui.end_row();
             form_label(ui, "Key file:");
@@ -981,15 +974,12 @@ fn cred_ui(ui: &mut Ui, icons: &mut Icons, d: &mut CredDlg, file: &mut Option<Fi
             ui.end_row();
         });
     }
-    if let Some(e) = &d.error {
-        ui.colored_label(ui.visuals().error_fg_color, e);
-    }
     buttons_right(ui, |ui| {
         if ui.button("Cancel").clicked() {
             keep = false;
         }
         if ui.button(RichText::new(if is_kdb { "Import" } else { "Merge" }).strong()).clicked() {
-            d.busy = true;
+            d.submitted = true;
         }
     });
     keep

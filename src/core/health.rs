@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use super::model::{Database, Entry};
+use super::model::Database;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Quality {
@@ -93,7 +93,7 @@ pub struct HealthItem {
 
 /// Offline database health check: weak, reused, expired and soon-expiring passwords.
 pub fn health_report(db: &Database, include_excluded: bool) -> Vec<HealthItem> {
-    let entries: Vec<&Entry> = db.root.all_entries().into_iter().filter(|e| !db.is_entry_recycled(e.uuid)).collect();
+    let entries = db.active_entries();
     let mut usage: HashMap<&str, usize> = HashMap::new();
     for e in &entries {
         if !e.password().is_empty() {
@@ -158,8 +158,9 @@ pub struct Statistics {
 }
 
 pub fn statistics(db: &Database) -> Statistics {
-    let entries: Vec<&Entry> = db.root.all_entries().into_iter().filter(|e| !db.is_entry_recycled(e.uuid)).collect();
-    let groups = db.root.all_groups().into_iter().filter(|g| !db.is_in_recycle_bin_group(g.uuid)).count();
+    let entries = db.active_entries();
+    let rb_groups = db.recycle_bin().map(|g| g.all_groups().len()).unwrap_or(0);
+    let groups = db.root.all_groups().len() - rb_groups;
     let mut usage: HashMap<&str, usize> = HashMap::new();
     let mut total_len = 0usize;
     let mut with_pw = 0usize;

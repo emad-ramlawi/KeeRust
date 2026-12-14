@@ -49,10 +49,6 @@ impl Times {
     pub fn expires_within_days(&self, days: i64) -> bool {
         self.expires && self.expiry <= Utc::now() + Duration::days(days)
     }
-    pub fn touch(&mut self) {
-        self.last_modification = now();
-        self.last_access = self.last_modification;
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -299,8 +295,12 @@ impl Entry {
 }
 
 pub fn parse_tags(s: &str) -> Vec<String> {
-    let mut v: Vec<String> = s.split([';', ',']).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
-    v.dedup();
+    let mut v: Vec<String> = vec![];
+    for t in s.split([';', ',']).map(str::trim).filter(|t| !t.is_empty()) {
+        if !v.iter().any(|x| x == t) {
+            v.push(t.to_string());
+        }
+    }
     v
 }
 
@@ -442,22 +442,6 @@ impl Group {
         None
     }
 
-    /// Resolve effective "searching enabled" considering inheritance.
-    pub fn searching_enabled(&self, root: &Group) -> bool {
-        let mut cur = Some(self.uuid);
-        while let Some(u) = cur {
-            let g = match root.find_group(u) {
-                Some(g) => g,
-                None => break,
-            };
-            if let Some(v) = g.enable_searching {
-                return v;
-            }
-            cur = root.group_parent(u);
-        }
-        true
-    }
-
     pub fn count_entries_recursive(&self) -> usize {
         self.entries.len() + self.groups.iter().map(|g| g.count_entries_recursive()).sum::<usize>()
     }
@@ -560,15 +544,6 @@ impl Metadata {
     pub fn custom_data_get(&self, key: &str) -> Option<&str> {
         self.custom_data.iter().find(|c| c.key == key).map(|c| c.value.as_str())
     }
-    pub fn custom_data_set(&mut self, key: &str, value: &str) {
-        let t = Some(now());
-        if let Some(c) = self.custom_data.iter_mut().find(|c| c.key == key) {
-            c.value = value.to_string();
-            c.last_modified = t;
-        } else {
-            self.custom_data.push(CustomDataItem { key: key.into(), value: value.into(), last_modified: t });
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -657,6 +632,22 @@ impl Database {
             Some(rb) => self.root.find_group(rb).map(|g| g.contains_group(group)).unwrap_or(false),
             None => false,
         }
+    }
+
+    /// All entries outside the recycle bin (single tree walk).
+    pub fn active_entries(&self) -> Vec<&Entry> {
+        fn walk<'a>(g: &'a Group, rb: Option<Uuid>, out: &mut Vec<&'a Entry>) {
+            if Some(g.uuid) == rb {
+                return;
+            }
+            out.extend(g.entries.iter());
+            for sg in &g.groups {
+                walk(sg, rb, out);
+            }
+        }
+        let mut out = vec![];
+        walk(&self.root, self.meta.recycle_bin_uuid, &mut out);
+        out
     }
 
     pub fn is_entry_recycled(&self, entry: Uuid) -> bool {
@@ -857,6 +848,7 @@ impl Database {
     }
 
     fn resolve_depth(&self, entry: &Entry, text: &str, depth: u32) -> String {
+        // Depth limit also stops reference cycles (A -> B -> A).
         if depth > 10 || !text.contains('{') {
             return text.to_string();
         }
@@ -874,8 +866,8 @@ impl Database {
                 }
             };
             let ph = &after[1..end];
-            let upper = ph.to_uppercase();
-            let replacement: Option<String> = match upper.as_str() {
+            let prefixed = |p: &str| ph.get(..p.len()).is_some_and(|h| h.eq_ignore_ascii_case(p)).then(|| &ph[p.len()..]);
+            let replacement: Option<String> = match ph.to_ascii_uppercase().as_str() {
                 "TITLE" => Some(entry.title().to_string()),
                 "USERNAME" => Some(entry.username().to_string()),
                 "PASSWORD" => Some(entry.password().to_string()),
@@ -883,9 +875,15 @@ impl Database {
                 "NOTES" => Some(entry.notes().to_string()),
                 "UUID" => Some(entry.uuid.simple().to_string().to_uppercase()),
                 "TOTP" => crate::core::totp::TotpSettings::from_entry(entry).map(|t| t.generate_now()),
-                _ if upper.starts_with("S:") => Some(entry.get(&ph[2..]).to_string()),
-                _ if upper.starts_with("REF:") => self.resolve_reference(&ph[4..]),
-                _ => None,
+                _ => {
+                    if let Some(attr) = prefixed("S:") {
+                        Some(entry.get(attr).to_string())
+                    } else if let Some(spec) = prefixed("REF:") {
+                        self.resolve_reference(spec, depth)
+                    } else {
+                        None
+                    }
+                }
             };
             match replacement {
                 Some(r) => {
@@ -901,7 +899,7 @@ impl Database {
     }
 
     /// `{REF:<Wanted>@<Searched>:<Text>}` field references.
-    fn resolve_reference(&self, spec: &str) -> Option<String> {
+    fn resolve_reference(&self, spec: &str, depth: u32) -> Option<String> {
         let (wanted, rest) = spec.split_once('@')?;
         let (searched, needle) = rest.split_once(':')?;
         let field = |c: &str| -> Option<&'static str> {
@@ -924,7 +922,11 @@ impl Database {
                 e.get(sf).to_lowercase().contains(&needle.to_lowercase())
             }
         })?;
-        Some(if wf == "__uuid" { target.uuid.simple().to_string().to_uppercase() } else { self.resolve_depth(target, target.get(wf), 1) })
+        Some(if wf == "__uuid" {
+            target.uuid.simple().to_string().to_uppercase()
+        } else {
+            self.resolve_depth(target, target.get(wf), depth + 1)
+        })
     }
 }
 

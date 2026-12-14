@@ -154,19 +154,13 @@ impl Kdf {
             Kdf::Argon2 { id: false, .. } => KDF_ARGON2D,
         }
     }
-    pub fn rounds(&self) -> u64 {
-        match self {
-            Kdf::Aes { rounds, .. } => *rounds,
-            Kdf::Argon2 { iterations, .. } => *iterations,
-        }
-    }
     pub fn set_rounds(&mut self, r: u64) {
         match self {
             Kdf::Aes { rounds, .. } => *rounds = r.max(1),
             Kdf::Argon2 { iterations, .. } => *iterations = r.max(1),
         }
     }
-    /// Re-randomize salt/seed (done on every save, like KeePassXC).
+    /// Re-randomize the salt/seed (done whenever the credentials or KDF settings change).
     pub fn randomize_seed(&mut self) {
         match self {
             Kdf::Aes { seed, .. } => *seed = random_bytes(32),
@@ -195,7 +189,14 @@ impl Kdf {
             Kdf::Argon2 { id, salt, memory, iterations, parallelism, version } => {
                 let alg = if *id { argon2::Algorithm::Argon2id } else { argon2::Algorithm::Argon2d };
                 let ver = if *version == 0x10 { argon2::Version::V0x10 } else { argon2::Version::V0x13 };
-                let params = argon2::Params::new((*memory / 1024) as u32, *iterations as u32, *parallelism, Some(32))
+                // Same limits as KeePassXC; values out of range are rejected instead of truncated.
+                let kib = memory / 1024;
+                let invalid = || Error::Crypto("Invalid Argon2 parameters".into());
+                if !(8..1u64 << 32).contains(&kib) {
+                    return Err(invalid());
+                }
+                let iterations = u32::try_from(*iterations).map_err(|_| invalid())?;
+                let params = argon2::Params::new(kib as u32, iterations, *parallelism, Some(32))
                     .map_err(|e| Error::Crypto(format!("Invalid Argon2 parameters: {e}")))?;
                 let a = argon2::Argon2::new(alg, ver, params);
                 let mut out = Zeroizing::new([0u8; 32]);

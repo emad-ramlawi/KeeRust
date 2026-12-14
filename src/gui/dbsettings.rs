@@ -374,9 +374,11 @@ impl DbSettingsEditor {
 
     /// Apply edits to the database. Returns an error message for invalid input.
     fn apply(&mut self, db: &mut Database) -> Result<(), String> {
-        // credentials
-        let pw_changed = self.change_password || !self.has_password;
-        if pw_changed && !self.remove_password && !self.new_password.is_empty() && self.new_password != self.confirm_password {
+        // Credentials. The password fields are shown when there is no password yet or the
+        // user clicked "Change Password"; an empty field leaves the password unchanged.
+        let editing_password = self.change_password || !self.has_password;
+        let new_password = (editing_password && !self.remove_password && !self.new_password.is_empty()).then_some(&self.new_password);
+        if new_password.is_some_and(|p| *p != self.confirm_password) {
             return Err("Passwords do not match.".into());
         }
         let mut key: CompositeKey = db.key.clone();
@@ -384,8 +386,8 @@ impl DbSettingsEditor {
         if self.remove_password {
             key.set_password(None);
             cred_changed = true;
-        } else if pw_changed && (!self.new_password.is_empty() || !self.has_password && self.change_password) {
-            key.set_password(Some(&self.new_password));
+        } else if let Some(p) = new_password {
+            key.set_password(Some(p));
             cred_changed = true;
         }
         if self.remove_keyfile {
