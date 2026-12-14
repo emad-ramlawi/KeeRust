@@ -142,3 +142,13 @@ fn merge_does_not_resurrect_deleted_entries() {
 fn tags_are_deduplicated() {
     assert_eq!(parse_tags("a; b, a ;;b ; c"), vec!["a", "b", "c"]);
 }
+
+#[test]
+fn entropy_cache_matches_uncached_and_survives_clearing() {
+    use keerust::core::health::{clear_entropy_cache, entropy, entropy_cached};
+    for pw in ["", "password", "correct horse battery staple", "Tr0ub4dor&3"] {
+        assert_eq!(entropy_cached(pw), entropy(pw));
+        clear_entropy_cache();
+        assert_eq!(entropy_cached(pw), entropy(pw));
+    }
+}

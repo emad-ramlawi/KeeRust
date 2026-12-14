@@ -6,7 +6,9 @@ use uuid::Uuid;
 use super::model::*;
 
 #[derive(Default, Debug)]
+/// What a merge changed.
 pub struct MergeReport {
+    /// One human-readable line per change, shown after merging.
     pub changes: Vec<String>,
 }
 

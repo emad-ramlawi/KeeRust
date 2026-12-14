@@ -15,9 +15,13 @@ use crate::crypto::*;
 use crate::error::{Error, Result};
 use crate::format::keys::CompositeKey;
 
+/// First signature of every KeePass file.
 pub const SIG1: u32 = 0x9AA2_D903;
+/// Second signature: KeePass 2 (KDBX).
 pub const SIG2_KDBX: u32 = 0xB54B_FB67;
+/// Second signature used by pre-release KeePass 2 files (accepted; the version field decides).
 pub const SIG2_KDBX_PRE: u32 = 0xB54B_FB66;
+/// Second signature: KeePass 1 (`.kdb`).
 pub const SIG2_KDB1: u32 = 0xB54B_FB65;
 
 const H_END: u8 = 0;
@@ -583,6 +587,7 @@ pub fn save_to_file(db: &mut Database, path: &std::path::Path, backup: bool) -> 
     Ok(())
 }
 
+/// Read and decrypt a database file.
 pub fn open_file(path: &std::path::Path, key: &CompositeKey) -> Result<Database> {
     let data = Zeroizing::new(std::fs::read(path)?);
     open(&data, key)

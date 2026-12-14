@@ -5,13 +5,18 @@ use hmac::{Hmac, Mac};
 use super::model::Entry;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// HMAC hash used to compute TOTP codes.
 pub enum Algorithm {
+    /// HMAC-SHA-1 (the default).
     Sha1,
+    /// HMAC-SHA-256.
     Sha256,
+    /// HMAC-SHA-512.
     Sha512,
 }
 
 impl Algorithm {
+    /// Name as used in `otpauth://` URIs (`SHA1`, `SHA256`, `SHA512`).
     pub fn name(self) -> &'static str {
         match self {
             Algorithm::Sha1 => "SHA1",
@@ -32,17 +37,25 @@ impl Algorithm {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+/// TOTP configuration of an entry.
 pub struct TotpSettings {
     /// Base32 secret as stored.
     pub secret: String,
+    /// Code length in digits (1-10, usually 6; 5 for Steam).
     pub digits: u32,
+    /// Time step in seconds (usually 30).
     pub step: u64,
+    /// HMAC hash.
     pub algorithm: Algorithm,
+    /// Steam Guard codes (5 characters from Steam's alphabet).
     pub steam: bool,
 }
 
+/// Attribute holding an `otpauth://` URI (KeePassXC's current format).
 pub const ATTR_OTP: &str = "otp";
+/// Legacy attribute holding the Base32 seed (KeePassXC 2.5 and older).
 pub const ATTR_SEED: &str = "TOTP Seed";
+/// Legacy attribute holding `step;digits` or `step;S` for Steam.
 pub const ATTR_SETTINGS: &str = "TOTP Settings";
 const STEAM_CHARS: &[u8] = b"23456789BCDFGHJKMNPQRTVWXY";
 
@@ -52,6 +65,7 @@ impl Default for TotpSettings {
     }
 }
 
+/// Decode `%XX` escapes (and `+` as space) from a URI component; invalid escapes are kept as-is.
 pub fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -70,6 +84,7 @@ pub fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Percent-encode everything except unreserved URI characters.
 pub fn percent_encode(s: &str) -> String {
     let mut o = String::new();
     for c in s.bytes() {
@@ -93,6 +108,7 @@ fn query_pairs(q: &str) -> Vec<(String, String)> {
 }
 
 impl TotpSettings {
+    /// Read the TOTP settings of an entry from any supported attribute format.
     pub fn from_entry(e: &Entry) -> Option<TotpSettings> {
         let otp = e.get(ATTR_OTP);
         if !otp.trim().is_empty() {
@@ -178,10 +194,12 @@ impl TotpSettings {
         s.valid().then_some(s)
     }
 
+    /// True if the secret decodes and the parameters are usable.
     pub fn valid(&self) -> bool {
         self.step > 0 && (1..=10).contains(&self.digits) && base32_decode(&self.secret).map(|k| !k.is_empty()).unwrap_or(false)
     }
 
+    /// The code for the time `unix_time` (seconds since 1970).
     pub fn generate_at(&self, unix_time: u64) -> String {
         let key = base32_decode(&self.secret).unwrap_or_default();
         let counter = (unix_time / self.step).to_be_bytes();
@@ -218,10 +236,12 @@ impl TotpSettings {
         }
     }
 
+    /// The code for the current time.
     pub fn generate_now(&self) -> String {
         self.generate_at(unix_now())
     }
 
+    /// Seconds until the current code changes.
     pub fn remaining_secs(&self) -> u64 {
         self.step - unix_now() % self.step
     }
@@ -255,6 +275,7 @@ impl TotpSettings {
         e.remove(ATTR_SETTINGS);
     }
 
+    /// Remove all TOTP attributes from an entry.
     pub fn remove_from(e: &mut Entry) {
         e.remove(ATTR_OTP);
         e.remove(ATTR_SEED);
@@ -262,10 +283,12 @@ impl TotpSettings {
     }
 }
 
+/// Current Unix time in seconds.
 pub fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// Decode Base32 (RFC 4648, case-insensitive; padding, spaces and dashes are ignored). `None` if invalid.
 pub fn base32_decode(s: &str) -> Option<Vec<u8>> {
     let mut bits: u64 = 0;
     let mut nbits = 0u32;
@@ -290,6 +313,7 @@ pub fn base32_decode(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Encode as Base32 (RFC 4648) without padding.
 pub fn base32_encode(data: &[u8]) -> String {
     const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
     let mut out = String::new();

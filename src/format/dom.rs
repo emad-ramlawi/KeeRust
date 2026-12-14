@@ -14,10 +14,15 @@ use crate::crypto::InnerStream;
 use crate::error::{Error, Result};
 
 #[derive(Clone, Debug, Default)]
+/// An XML element. Decrypted text is wiped from memory when the node is dropped.
 pub struct Node {
+    /// Element name.
     pub name: String,
+    /// Attributes in document order.
     pub attrs: Vec<(String, String)>,
+    /// Child elements in document order.
     pub children: Vec<Node>,
+    /// Text content (empty for elements with children).
     pub text: String,
     /// For protected values: the decrypted raw bytes (text holds the lossy UTF-8 form).
     pub raw: Option<Vec<u8>>,
@@ -36,28 +41,36 @@ impl Drop for Node {
 }
 
 impl Node {
+    /// Empty element.
     pub fn new(name: &str) -> Node {
         Node::text(name, String::new())
     }
+    /// Element with text content.
     pub fn text(name: &str, text: impl Into<String>) -> Node {
         Node { name: name.to_string(), attrs: vec![], children: vec![], text: text.into(), raw: None, protect: false }
     }
+    /// Value of the attribute `name`.
     pub fn attr(&self, name: &str) -> Option<&str> {
         self.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
     }
+    /// Builder: add an attribute.
     pub fn with_attr(mut self, k: &str, v: &str) -> Node {
         self.attrs.push((k.to_string(), v.to_string()));
         self
     }
+    /// First child element called `name`.
     pub fn child(&self, name: &str) -> Option<&Node> {
         self.children.iter().find(|c| c.name == name)
     }
+    /// All child elements called `name`.
     pub fn children_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Node> + 'a {
         self.children.iter().filter(move |c| c.name == name)
     }
+    /// Text of the first child called `name`.
     pub fn child_text(&self, name: &str) -> Option<&str> {
         self.child(name).map(|c| c.text.as_str())
     }
+    /// Append a child element with text content.
     pub fn add(&mut self, name: &str, text: impl Into<String>) {
         self.children.push(Node::text(name, text));
     }

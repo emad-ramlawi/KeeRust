@@ -99,7 +99,7 @@ echo (`rpassword`), or as one line from stdin when piped, and are zeroized after
 | File | What it covers |
 |---|---|
 | `tests/roundtrip.rs` | Every cipher × KDF × KDBX version round trip, XML export/import, key files, invalid characters, KDF limits. |
-| `tests/model.rs` | Recycle bin, history limits, moves, search syntax, references and reference cycles, merge, tags. |
+| `tests/model.rs` | Recycle bin, history limits, moves, search syntax, references and reference cycles, merge, tags, the password-strength cache. |
 | `tests/robustness.rs` | Deterministic fuzzing: corrupted, truncated and random input to every parser must not panic. Also XML entity/nesting attacks and text round trips. |
 | `src/gui/app.rs` (unit) | Column ordering logic. |
 
@@ -120,4 +120,6 @@ Unicode, TOTP). `tests/roundtrip.rs` can write its databases to a directory for 
 - No `unsafe` (`#![forbid(unsafe_code)]`), no networking, no IPC listeners.
 - Anything holding a secret is `Zeroizing` or zeroizes in `Drop`.
 - Every file we write uses `fsutil` (0600 / atomic).
+- Every public library item has a doc comment (`#![warn(missing_docs)]`, enforced in CI), and every
+  source file starts with a `//!` comment describing it.
 - Code is formatted with `rustfmt.toml` (140 columns).

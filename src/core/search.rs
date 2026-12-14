@@ -110,19 +110,23 @@ fn parse_terms(query: &str, case_sensitive: bool) -> Vec<Term> {
     terms
 }
 
+/// A parsed search query that can be tested against many entries.
 pub struct Searcher {
     terms: Vec<Term>,
 }
 
 impl Searcher {
+    /// Parse `query` (KeePassXC search syntax).
     pub fn new(query: &str, case_sensitive: bool) -> Searcher {
         Searcher { terms: parse_terms(query, case_sensitive) }
     }
 
+    /// True if the query has no terms (matches everything).
     pub fn is_empty(&self) -> bool {
         self.terms.is_empty()
     }
 
+    /// True if the entry matches all terms.
     pub fn matches(&self, db: &Database, e: &Entry) -> bool {
         if self.terms.is_empty() {
             return true;

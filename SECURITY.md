@@ -62,6 +62,8 @@ a throw-away password that reproduces the problem.
 - Secrets are zeroized when dropped: decrypted payloads, protected field values, attachments, key
   material, KDF output, the Argon2 working memory, and every text field that holds a secret
   (passwords, password confirmations, generator output, TOTP secrets, protected attributes).
+- The password-strength cache (used by search and the strength bars) is keyed with a random
+  per-process key, so it holds no plain password hashes, and it is cleared whenever a database locks.
 - The text editor keeps no undo history for those fields; egui's undo history would otherwise
   hold plaintext copies (Qt does the same for password fields).
 - All of our code is safe Rust (`#![forbid(unsafe_code)]` in the library and both binaries).

@@ -16,6 +16,7 @@ const EPOCH_OFFSET: i64 = 62_135_596_800;
 /// Attachment pool shared between the XML and the (inner) header, deduplicated by content.
 #[derive(Default)]
 pub struct BinaryPool {
+    /// Attachment contents, indexed by their position.
     pub items: Vec<Vec<u8>>,
     index: HashMap<[u8; 32], usize>,
 }
@@ -31,8 +32,11 @@ impl BinaryPool {
     }
 }
 
+/// How to write the XML: which KDBX version it is for.
 pub struct XmlContext {
+    /// KDBX 4 (binary timestamps, attachments in the inner header).
     pub v4: bool,
+    /// KDBX 4.1 (adds tags on groups, custom icon names, previous parent, ...).
     pub kdbx41: bool,
 }
 
@@ -63,6 +67,7 @@ pub fn parse_time(s: &str) -> Option<Time> {
     None
 }
 
+/// Format a timestamp: Base64 seconds since year 1 for KDBX 4, ISO 8601 for KDBX 3.1 and XML export.
 pub fn format_time(t: &Time, v4: bool) -> String {
     if v4 {
         let secs = t.timestamp() + EPOCH_OFFSET;
@@ -85,6 +90,7 @@ fn parse_uuid(s: &str) -> Option<Uuid> {
     }
 }
 
+/// A UUID as Base64 of its 16 bytes (the KeePass XML form).
 pub fn uuid_b64(u: &Uuid) -> String {
     B64.encode(u.as_bytes())
 }
@@ -136,13 +142,20 @@ fn num<T: std::str::FromStr>(s: Option<&str>, d: T) -> T {
 // Reading
 // ---------------------------------------------------------------------------------------------
 
+/// Everything read from a KeePass XML document.
 pub struct ParsedXml {
+    /// Metadata.
     pub meta: Metadata,
+    /// Root group.
     pub root: Group,
+    /// Deleted objects.
     pub deleted: Vec<DeletedObject>,
+    /// KDBX 3.1 header hash stored in the XML, if present (checked against the real header).
     pub header_hash: Option<Vec<u8>>,
 }
 
+/// Convert a parsed document to the model. `header_binaries` are the KDBX 4 inner-header
+/// attachments that `<Binary Ref="n">` points to; KDBX 3.1 keeps them in `<Meta><Binaries>`.
 pub fn read_document(doc: &Node, header_binaries: &[Vec<u8>]) -> Result<ParsedXml> {
     if doc.name != "KeePassFile" {
         return Err(Error::Xml("Root element is not KeePassFile".into()));
@@ -394,6 +407,8 @@ pub fn needs_kdbx41(meta: &Metadata, root: &Group) -> bool {
     false
 }
 
+/// Convert the model to an XML document. Attachments are added to `pool` (deduplicated); for
+/// KDBX 4 the caller writes them to the inner header, for KDBX 3.1 they go into `<Meta>`.
 pub fn write_document(
     meta: &Metadata,
     root: &Group,

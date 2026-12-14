@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::home_dir;
 
+/// Application ID: name of the desktop file, the icon and the Wayland app ID.
 pub const APP_ID: &str = "keerust";
 const ICON_APP: &[u8] = include_bytes!("../assets/icons/apps/keerust.svg");
 const ICON_MIME: &[u8] = include_bytes!("../assets/icons/apps/application-x-keerust.svg");
@@ -100,6 +101,8 @@ fn copy_binary(src: &Path, dst: &Path) -> std::io::Result<()> {
     std::fs::rename(&tmp, dst)
 }
 
+/// Install the binaries, desktop entry, icons and the `.kdbx` MIME type into `~/.local`,
+/// or `/usr/local` with `system`. Doesn't change the default `.kdbx` application.
 pub fn install(system: bool) -> Result<(), String> {
     let l = layout(system);
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -138,6 +141,7 @@ pub fn install(system: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Remove what [`install`] added. Settings and databases are never touched.
 pub fn uninstall(system: bool) -> Result<(), String> {
     let l = layout(system);
     let files = [

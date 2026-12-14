@@ -651,6 +651,7 @@ impl KpApp {
         if let TabState::Open(o) = &tab.state {
             let kf = o.db.key.keyfile_path.clone();
             tab.state = TabState::Locked(UnlockForm::new(kf.or_else(|| self.cfg.key_file_for(tab.path.as_ref().unwrap()))));
+            keerust::core::health::clear_entropy_cache();
         }
         true
     }

@@ -9,24 +9,29 @@ use crate::crypto::random_bytes;
 use crate::error::{Error, Result};
 
 #[derive(Clone, Default)]
+/// The master key: an optional password plus an optional key file, combined like KeePassXC.
 pub struct CompositeKey {
     /// SHA-256 of the UTF-8 password (never the password itself).
     password_hash: Option<Zeroizing<[u8; 32]>>,
     /// 32-byte key derived from the key file.
     keyfile_key: Option<Zeroizing<[u8; 32]>>,
+    /// Path of the key file, if one was loaded from disk (remembered for the unlock screen).
     pub keyfile_path: Option<PathBuf>,
 }
 
 impl CompositeKey {
+    /// Empty key (no password, no key file).
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Builder: set the password.
     pub fn with_password(mut self, password: &str) -> Self {
         self.set_password(Some(password));
         self
     }
 
+    /// Set or clear the password. Only its SHA-256 is kept; the text is not stored.
     pub fn set_password(&mut self, password: Option<&str>) {
         self.password_hash = password.map(|p| {
             let mut h = Zeroizing::new([0u8; 32]);
@@ -35,6 +40,8 @@ impl CompositeKey {
         });
     }
 
+    /// Load or clear the key file. Any file works: XML key files (v1/v2), 32 raw bytes and 64 hex
+    /// characters are used directly, anything else is hashed with SHA-256.
     pub fn set_keyfile(&mut self, path: Option<&Path>) -> Result<()> {
         match path {
             None => {
@@ -50,17 +57,21 @@ impl CompositeKey {
         Ok(())
     }
 
+    /// Use key file contents from memory (the path is not recorded).
     pub fn set_keyfile_bytes(&mut self, data: &[u8]) -> Result<()> {
         self.keyfile_key = Some(keyfile_key_from_bytes(data)?);
         Ok(())
     }
 
+    /// Whether a password is set.
     pub fn has_password(&self) -> bool {
         self.password_hash.is_some()
     }
+    /// Whether a key file is set.
     pub fn has_keyfile(&self) -> bool {
         self.keyfile_key.is_some()
     }
+    /// True if neither a password nor a key file is set.
     pub fn is_empty(&self) -> bool {
         !self.has_password() && !self.has_keyfile()
     }

@@ -3,33 +3,46 @@
 use crate::error::{Error, Result};
 
 #[derive(Clone, Debug, PartialEq)]
+/// A typed VariantDictionary value.
 pub enum VarValue {
+    /// Type 0x04: unsigned 32-bit integer.
     U32(u32),
+    /// Type 0x05: unsigned 64-bit integer.
     U64(u64),
+    /// Type 0x08: boolean.
     Bool(bool),
+    /// Type 0x0C: signed 32-bit integer.
     I32(i32),
+    /// Type 0x0D: signed 64-bit integer.
     I64(i64),
+    /// Type 0x18: UTF-8 string.
     Str(String),
+    /// Type 0x42: byte array.
     Bytes(Vec<u8>),
 }
 
 #[derive(Clone, Debug, Default)]
+/// A KDBX 4 VariantDictionary: an ordered list of named, typed values.
 pub struct VarMap {
+    /// Entries in file order.
     pub items: Vec<(String, VarValue)>,
 }
 
 const VERSION: u16 = 0x0100;
 
 impl VarMap {
+    /// The value named `k`.
     pub fn get(&self, k: &str) -> Option<&VarValue> {
         self.items.iter().find(|(key, _)| key == k).map(|(_, v)| v)
     }
+    /// The byte-array value named `k`.
     pub fn get_bytes(&self, k: &str) -> Option<&[u8]> {
         match self.get(k)? {
             VarValue::Bytes(b) => Some(b),
             _ => None,
         }
     }
+    /// The value named `k` as `u64` (accepts any unsigned integer type).
     pub fn get_u64(&self, k: &str) -> Option<u64> {
         match self.get(k)? {
             VarValue::U64(v) => Some(*v),
@@ -37,13 +50,15 @@ impl VarMap {
             _ => None,
         }
     }
+    /// The value named `k` as `u32`, if it is a `U32`, or a `U64` that fits.
     pub fn get_u32(&self, k: &str) -> Option<u32> {
         match self.get(k)? {
             VarValue::U32(v) => Some(*v),
-            VarValue::U64(v) => Some(*v as u32),
+            VarValue::U64(v) => u32::try_from(*v).ok(),
             _ => None,
         }
     }
+    /// Set the value named `k`, replacing an existing one in place.
     pub fn set(&mut self, k: &str, v: VarValue) {
         if let Some(i) = self.items.iter().position(|(key, _)| key == k) {
             self.items[i].1 = v;
@@ -52,6 +67,7 @@ impl VarMap {
         }
     }
 
+    /// Parse the binary format (version 1.x). Truncated or malformed input is an error.
     pub fn parse(d: &[u8]) -> Result<VarMap> {
         let err = || Error::Format("invalid variant dictionary".into());
         if d.len() < 2 {
@@ -110,6 +126,7 @@ impl VarMap {
         Ok(m)
     }
 
+    /// Serialize to the binary format (version 1.0).
     pub fn serialize(&self) -> Vec<u8> {
         let mut o = VERSION.to_le_bytes().to_vec();
         for (k, v) in &self.items {

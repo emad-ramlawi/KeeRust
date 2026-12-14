@@ -11,26 +11,39 @@ use zeroize::Zeroizing;
 
 use crate::error::{Error, Result};
 
+/// KDBX cipher UUID: AES-128-CBC (read only).
 pub const CIPHER_AES128: Uuid = Uuid::from_u128(0x61ab05a1_9464_41c3_8d74_3a563df8dd35);
+/// KDBX cipher UUID: AES-256-CBC.
 pub const CIPHER_AES256: Uuid = Uuid::from_u128(0x31c1f2e6_bf71_4350_be58_05216afc5aff);
+/// KDBX cipher UUID: Twofish-256-CBC.
 pub const CIPHER_TWOFISH: Uuid = Uuid::from_u128(0xad68f29f_576f_4bb9_a36a_d47af965346c);
+/// KDBX cipher UUID: ChaCha20 (KDBX 4).
 pub const CIPHER_CHACHA20: Uuid = Uuid::from_u128(0xd6038a2b_8b6f_4cb5_a524_339a31dbb59a);
 
+/// KDBX KDF UUID: AES-KDF as written in KDBX 3.1 headers.
 pub const KDF_AES_KDBX3: Uuid = Uuid::from_u128(0xc9d9f39a_628a_4460_bf74_0d08c18a4fea);
+/// KDBX KDF UUID: AES-KDF as written in KDBX 4 headers.
 pub const KDF_AES_KDBX4: Uuid = Uuid::from_u128(0x7c02bb82_79a7_4ac0_927d_114a00648238);
+/// KDBX KDF UUID: Argon2d.
 pub const KDF_ARGON2D: Uuid = Uuid::from_u128(0xef636ddf_8c29_444b_91f7_a9a403e30a0c);
+/// KDBX KDF UUID: Argon2id.
 pub const KDF_ARGON2ID: Uuid = Uuid::from_u128(0x9e298b19_56db_4773_b23d_fc3ec6f0a1e6);
 
 /// Outer (payload) cipher.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cipher {
+    /// AES with a 256-bit key, CBC mode, PKCS#7 padding (the KeePass default).
     Aes256,
+    /// AES with a 128-bit key (only read, never offered).
     Aes128,
+    /// Twofish with a 256-bit key, CBC mode, PKCS#7 padding.
     Twofish,
+    /// ChaCha20 stream cipher (KDBX 4 only).
     ChaCha20,
 }
 
 impl Cipher {
+    /// Cipher for a KDBX cipher UUID.
     pub fn from_uuid(u: &Uuid) -> Result<Cipher> {
         match *u {
             CIPHER_AES256 => Ok(Cipher::Aes256),
@@ -40,6 +53,7 @@ impl Cipher {
             _ => Err(Error::Format(format!("Unsupported cipher {u}"))),
         }
     }
+    /// KDBX UUID of this cipher.
     pub fn uuid(self) -> Uuid {
         match self {
             Cipher::Aes256 => CIPHER_AES256,
@@ -48,12 +62,14 @@ impl Cipher {
             Cipher::ChaCha20 => CIPHER_CHACHA20,
         }
     }
+    /// IV/nonce length in bytes (12 for ChaCha20, 16 for the block ciphers).
     pub fn iv_len(self) -> usize {
         match self {
             Cipher::ChaCha20 => 12,
             _ => 16,
         }
     }
+    /// Human-readable name, as shown by KeePassXC.
     pub fn name(self) -> &'static str {
         match self {
             Cipher::Aes256 => "AES 256-bit",
@@ -65,6 +81,7 @@ impl Cipher {
     /// Ciphers offered when creating/editing a database (same as KeePassXC).
     pub const SELECTABLE: [Cipher; 3] = [Cipher::Aes256, Cipher::Twofish, Cipher::ChaCha20];
 
+    /// Encrypt `data` (block ciphers add PKCS#7 padding).
     pub fn encrypt(self, key: &[u8; 32], iv: &[u8], data: &[u8]) -> Result<Vec<u8>> {
         Ok(match self {
             Cipher::Aes256 => cbc::Encryptor::<aes::Aes256>::new_from_slices(key, iv)
@@ -84,6 +101,7 @@ impl Cipher {
         })
     }
 
+    /// Decrypt `data`. Bad padding is reported as [`Error::InvalidKey`], since it means a wrong key.
     pub fn decrypt(self, key: &[u8; 32], iv: &[u8], data: &[u8]) -> Result<Vec<u8>> {
         let bad = || Error::InvalidKey;
         Ok(match self {
@@ -111,20 +129,34 @@ impl Cipher {
 /// Key derivation function and its parameters.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kdf {
-    /// AES-KDF. `kdbx4` selects which UUID is written (both are the same algorithm).
-    Aes { rounds: u64, seed: Vec<u8>, kdbx4: bool },
+    /// AES-KDF: the key is encrypted `rounds` times with AES-256 (KeePass's original KDF).
+    Aes {
+        /// Number of AES rounds.
+        rounds: u64,
+        /// Random 32-byte AES key used as the seed.
+        seed: Vec<u8>,
+        /// Which UUID to write: the KDBX 4 one or the KDBX 3.1 one (same algorithm).
+        kdbx4: bool,
+    },
+    /// Argon2 (KDBX 4).
     Argon2 {
+        /// `true` for Argon2id, `false` for Argon2d.
         id: bool,
+        /// Random salt (32 bytes).
         salt: Vec<u8>,
         /// Memory in bytes.
         memory: u64,
+        /// Number of passes over memory.
         iterations: u64,
+        /// Number of lanes (threads).
         parallelism: u32,
+        /// Argon2 version: `0x13` (1.3) or `0x10` (1.0).
         version: u32,
     },
 }
 
 impl Kdf {
+    /// Argon2id with KeePassXC's defaults (64 MiB, 10 iterations, one lane per CPU up to 16) and a fresh salt.
     pub fn default_argon2id() -> Kdf {
         Kdf::Argon2 {
             id: true,
@@ -135,9 +167,11 @@ impl Kdf {
             version: 0x13,
         }
     }
+    /// AES-KDF with 2 million rounds and a fresh seed.
     pub fn default_aes(kdbx4: bool) -> Kdf {
         Kdf::Aes { rounds: 2_000_000, seed: random_bytes(32), kdbx4 }
     }
+    /// Human-readable name, as shown by KeePassXC.
     pub fn name(&self) -> &'static str {
         match self {
             Kdf::Aes { kdbx4: true, .. } => "AES-KDF (KDBX 4)",
@@ -146,6 +180,7 @@ impl Kdf {
             Kdf::Argon2 { id: false, .. } => "Argon2d (KDBX 4)",
         }
     }
+    /// KDBX UUID of this KDF.
     pub fn uuid(&self) -> Uuid {
         match self {
             Kdf::Aes { kdbx4: true, .. } => KDF_AES_KDBX4,
@@ -154,6 +189,7 @@ impl Kdf {
             Kdf::Argon2 { id: false, .. } => KDF_ARGON2D,
         }
     }
+    /// Set the cost: AES-KDF rounds or Argon2 iterations (at least 1).
     pub fn set_rounds(&mut self, r: u64) {
         match self {
             Kdf::Aes { rounds, .. } => *rounds = r.max(1),
@@ -168,6 +204,8 @@ impl Kdf {
         }
     }
 
+    /// Derive the 32-byte transformed key from the composite key. This is the slow, brute-force
+    /// resistant step. Invalid parameters return an error instead of panicking or aborting.
     pub fn transform(&self, raw_key: &[u8; 32]) -> Result<Zeroizing<[u8; 32]>> {
         match self {
             Kdf::Aes { rounds, seed, .. } => {
@@ -233,30 +271,38 @@ impl Kdf {
     }
 }
 
+/// `n` random bytes from the operating system's CSPRNG.
 pub fn random_bytes(n: usize) -> Vec<u8> {
     let mut v = vec![0u8; n];
     rand::rngs::OsRng.fill_bytes(&mut v);
     v
 }
 
+/// SHA-256 of `data`.
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     Sha256::digest(data).into()
 }
 
+/// SHA-512 of `data`.
 pub fn sha512(data: &[u8]) -> [u8; 64] {
     Sha512::digest(data).into()
 }
 
 /// Inner random stream used to obfuscate protected values inside the XML.
 pub enum InnerStream {
+    /// Salsa20 (KDBX 3.1).
     Salsa20(salsa20::Salsa20),
+    /// ChaCha20 (KDBX 4).
     ChaCha20(chacha20::ChaCha20),
 }
 
+/// KDBX inner stream ID: Salsa20.
 pub const INNER_STREAM_SALSA20: u32 = 2;
+/// KDBX inner stream ID: ChaCha20.
 pub const INNER_STREAM_CHACHA20: u32 = 3;
 
 impl InnerStream {
+    /// Create the stream from its KDBX ID and key (the key is hashed as the format requires).
     pub fn new(id: u32, key: &[u8]) -> Result<InnerStream> {
         match id {
             INNER_STREAM_SALSA20 => {
@@ -273,6 +319,7 @@ impl InnerStream {
             _ => Err(Error::Format(format!("Unsupported inner random stream {id}"))),
         }
     }
+    /// XOR the next part of the key stream into `data` (encrypts and decrypts).
     pub fn apply(&mut self, data: &mut [u8]) {
         match self {
             InnerStream::Salsa20(c) => c.apply_keystream(data),
@@ -281,6 +328,7 @@ impl InnerStream {
     }
 }
 
+/// HMAC-SHA-256, used for KDBX 4 block and header authentication.
 pub type HmacSha256 = hmac::Hmac<Sha256>;
 
 /// Constant-time comparison.

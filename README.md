@@ -23,6 +23,7 @@ program makes is to your Wayland/X11 display.
 - [Features](#features)
 - [Not included](#not-included)
 - [Security](#security)
+- [What it's made of](#what-its-made-of)
 - [Development](#development)
 - [License](#license)
 
@@ -83,6 +84,22 @@ Run `keerust` from the menu, or `keerust file.kdbx` from a terminal.
 
 - **Copying** a username, password or TOTP clears the clipboard after 10 seconds (configurable).
   Copied secrets are hidden from clipboard managers such as Klipper.
+
+### Common tasks
+
+| To... | Use |
+|---|---|
+| Change the master password or key file | *Database → Database Security…* |
+| Change encryption, KDF, history limits, recycle bin | *Database → Database Settings…* |
+| Find weak, reused or expired passwords | *Database → Database Reports…* (works offline) |
+| Add a TOTP (two-factor) code to an entry | *Entries → TOTP → Set up TOTP…*, then `Ctrl+T` to copy codes |
+| Combine changes from another copy of a database | *Database → Merge From Database…* |
+| Import from KeePass 1, KeePass XML or CSV | *Database → Import* |
+| Export to KeePass XML, CSV or HTML | *Database → Export* (**the export is not encrypted**; delete it when done) |
+| Keep a copy of the file before every save | *Settings → General → Backup database file before saving* |
+| Lock everything now | `Ctrl+L`, or *Database → Lock All Databases* |
+| Restore an older version of an entry | Edit the entry → *History* |
+| Undo a deletion | Open the *Recycle Bin* group and use *Entries → Restore Entry* |
 
 ### Keyboard shortcuts
 
@@ -188,6 +205,35 @@ Summary (details and limitations in [SECURITY.md](SECURITY.md)):
 
 Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
 
+## What it's made of
+
+**KeeRust is 100% Rust.** There is no Qt, C or C++ in this repository, and none is compiled into
+the program. (The original KeePassXC is written in C++ with the Qt framework.)
+
+**This repository: 15,063 lines of Rust** (including 782 lines of doc comments), plus 145 SVG
+icons, the passphrase word list and the documentation.
+
+| Part | Lines | Share |
+|---|---:|---:|
+| GUI: windows, dialogs, editors, theme (`src/gui`) | 7,874 | 52% |
+| Core: database model, search, merge, TOTP, generator, health (`src/core`) | 2,396 | 16% |
+| File formats: KDBX, XML, CSV, KeePass 1, key files (`src/format`) | 2,353 | 16% |
+| Command-line tool (`src/bin/cli.rs`) | 907 | 6% |
+| Settings, installer, file and process safety (`src/*.rs`) | 681 | 5% |
+| Tests (`tests`) | 493 | 3% |
+| Cryptography glue (`src/crypto`) | 359 | 2% |
+
+**Libraries:** 309 open-source crates from crates.io, about 3.5 million lines of Rust (GUI
+toolkit, RustCrypto ciphers and hashes, XML/CSV parsers, ...). A few ship small C files for
+optional features, but none of those features are enabled, so no C code is compiled.
+
+**At runtime** KeeRust uses the parts of Linux that every desktop program uses, which are
+written in C: the C library, the OpenGL graphics driver (Mesa), and the Wayland/X11 and
+keyboard-layout libraries. The `keerust` binary itself only links `libc`, `libm` and
+`libgcc_s`; the display libraries are loaded when the window opens.
+
+**Version numbers** follow KeePassXC: KeeRust 2.8.0 mirrors the features of KeePassXC 2.8.
+
 ## Development
 
 ```sh
@@ -198,8 +244,13 @@ cargo fmt
 cargo audit                     # dependency advisories (cargo install cargo-audit)
 ```
 
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the code is organised: modules,
-how a database is opened and saved, the GUI structure, and the tests.
+Documentation for contributors:
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the code is organised (modules, how a
+  database is opened and saved, the GUI structure, the tests).
+- API documentation: `cargo doc --no-deps --open`. Every public item of the library is
+  documented; the build enforces this (`#![warn(missing_docs)]`, and CI treats warnings as errors).
+- Every source file starts with a comment explaining what it contains.
 
 ## License
 

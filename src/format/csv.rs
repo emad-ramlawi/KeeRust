@@ -6,6 +6,8 @@ use crate::core::model::*;
 use crate::core::totp::TotpSettings;
 use crate::error::{Error, Result};
 
+/// Export all entries outside the recycle bin as CSV with KeePassXC's columns: Group, Title,
+/// Username, Password, URL, Notes, TOTP, Icon, Last Modified, Created. **The output is plaintext.**
 pub fn export(db: &Database) -> Vec<u8> {
     let mut w = csv::WriterBuilder::new().quote_style(csv::QuoteStyle::Always).from_writer(vec![]);
     let _ = w.write_record(["Group", "Title", "Username", "Password", "URL", "Notes", "TOTP", "Icon", "Last Modified", "Created"]);
@@ -38,22 +40,36 @@ pub fn export(db: &Database) -> Vec<u8> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a CSV column is imported as.
 pub enum CsvField {
+    /// Not imported.
     Ignore,
+    /// Group path (`a/b/c`); groups are created as needed.
     Group,
+    /// Entry title.
     Title,
+    /// Username.
     Username,
+    /// Password.
     Password,
+    /// URL.
     Url,
+    /// Notes.
     Notes,
+    /// TOTP: an `otpauth://` URI or a Base32 secret.
     Totp,
+    /// Standard icon number (0-68).
     Icon,
+    /// Last modification time.
     LastModified,
+    /// Creation time.
     Created,
+    /// Tags (`;` or `,` separated).
     Tags,
 }
 
 impl CsvField {
+    /// Every field, in the order offered in the import dialog.
     pub const ALL: [CsvField; 12] = [
         CsvField::Ignore,
         CsvField::Group,
@@ -68,6 +84,7 @@ impl CsvField {
         CsvField::Created,
         CsvField::Tags,
     ];
+    /// Name shown in the import dialog.
     pub fn label(self) -> &'static str {
         match self {
             CsvField::Ignore => "Not Present",
@@ -103,10 +120,14 @@ impl CsvField {
     }
 }
 
+/// Raw CSV rows (the header row, if any, is included).
 pub struct CsvData {
+    /// Cells of each row.
     pub rows: Vec<Vec<String>>,
 }
 
+/// Parse CSV data with the given delimiter. Returns the rows and a suggested column mapping:
+/// guessed from the header names if `has_header`, otherwise KeePassXC's export column order.
 pub fn parse(data: &[u8], delimiter: u8, has_header: bool) -> Result<(CsvData, Vec<CsvField>)> {
     let mut r = csv::ReaderBuilder::new().delimiter(delimiter).has_headers(false).flexible(true).from_reader(data);
     let mut rows = vec![];

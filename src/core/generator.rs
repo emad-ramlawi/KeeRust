@@ -5,28 +5,46 @@ use rand::seq::SliceRandom;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 
+/// The EFF large wordlist used for passphrases: 7,772 words, one per line.
 pub const WORDLIST: &str = include_str!("../../assets/wordlists/eff_large.wordlist");
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+/// Password generator options (the *Password* tab of KeePassXC's generator).
 pub struct PasswordOptions {
+    /// Number of characters.
     pub length: usize,
+    /// Include lower-case letters `a-z`.
     pub lower: bool,
+    /// Include upper-case letters `A-Z`.
     pub upper: bool,
+    /// Include digits `0-9`.
     pub numbers: bool,
     /// Simple mode "Special characters" toggles all six special groups.
     pub special: bool,
+    /// Include braces `()[]{}` (advanced mode).
     pub braces: bool,
+    /// Include punctuation `.,:;` (advanced mode).
     pub punctuation: bool,
+    /// Include quotes `"'` (advanced mode).
     pub quotes: bool,
+    /// Include dashes and slashes `-/\_|` (advanced mode).
     pub dashes: bool,
+    /// Include math symbols `!*+<=>?` (advanced mode).
     pub math: bool,
+    /// Include logograms `#$%&@^`~` (advanced mode).
     pub logograms: bool,
+    /// Include extended ASCII characters (code points 174-255).
     pub extended_ascii: bool,
+    /// Leave out characters that are easy to confuse (`l`, `B G I O`, `0 1 6 8`, `|`, ...).
     pub exclude_lookalike: bool,
+    /// Use at least one character from every selected group.
     pub every_group: bool,
+    /// Extra characters to include (advanced mode); they form their own group.
     pub additional: String,
+    /// Characters never to use.
     pub excluded: String,
+    /// Advanced mode: the special groups are chosen one by one instead of with `special`.
     pub advanced: bool,
 }
 
@@ -55,6 +73,7 @@ impl Default for PasswordOptions {
 }
 
 impl PasswordOptions {
+    /// The selected character groups after applying exclusions (empty groups are dropped).
     pub fn groups(&self) -> Vec<Vec<char>> {
         let la = self.exclude_lookalike;
         let mut groups: Vec<Vec<char>> = vec![];
@@ -111,6 +130,7 @@ impl PasswordOptions {
         groups
     }
 
+    /// True if the options can produce a password (some characters selected, length > 0).
     pub fn is_valid(&self) -> bool {
         let groups = self.groups();
         if groups.is_empty() || self.length == 0 {
@@ -119,6 +139,7 @@ impl PasswordOptions {
         !(self.every_group && groups.len() > self.length)
     }
 
+    /// Generate a password using the OS CSPRNG. Returns an empty string if the options are invalid.
     pub fn generate(&self) -> String {
         let groups = self.groups();
         if groups.is_empty() || self.length == 0 {
@@ -143,17 +164,25 @@ impl PasswordOptions {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Letter case of passphrase words.
 pub enum WordCase {
+    /// all lower case
     Lower,
+    /// ALL UPPER CASE
     Upper,
+    /// Title Case
     Title,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+/// Passphrase generator options (the *Passphrase* tab).
 pub struct PassphraseOptions {
+    /// Number of words.
     pub word_count: usize,
+    /// Text between words.
     pub separator: String,
+    /// Letter case of the words.
     pub case: WordCase,
 }
 
@@ -163,6 +192,7 @@ impl Default for PassphraseOptions {
     }
 }
 
+/// The words of the EFF wordlist.
 pub fn wordlist() -> Vec<&'static str> {
     WORDLIST
         .lines()
@@ -178,6 +208,7 @@ pub fn wordlist() -> Vec<&'static str> {
 }
 
 impl PassphraseOptions {
+    /// Generate a passphrase using the OS CSPRNG.
     pub fn generate(&self) -> String {
         let words = wordlist();
         let mut rng = OsRng;
@@ -199,6 +230,7 @@ impl PassphraseOptions {
             .collect::<Vec<_>>()
             .join(&self.separator)
     }
+    /// Entropy in bits: `word_count × log2(wordlist size)` (about 12.9 bits per word).
     pub fn entropy(&self) -> f64 {
         self.word_count as f64 * (wordlist().len() as f64).log2()
     }
