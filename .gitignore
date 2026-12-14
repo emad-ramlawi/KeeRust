@@ -1,0 +1,5 @@
+/target
+# Upstream KeePassXC C++ sources (reference only, separate git repository)
+/keepassxc/
+*.kdbx
+*.keyx

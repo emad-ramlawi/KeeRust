@@ -1,0 +1,35 @@
+//! Graphical user interface (egui/eframe), modelled on KeePassXC's Qt interface.
+
+pub mod app;
+pub mod dbsettings;
+pub mod dbview;
+pub mod dialogs;
+pub mod editors;
+pub mod filedialog;
+pub mod generator;
+pub mod html;
+pub mod icon_data;
+pub mod icons;
+pub mod reports;
+pub mod settings;
+pub mod theme;
+pub mod widgets;
+
+use std::path::PathBuf;
+
+pub fn run(files: Vec<PathBuf>) -> eframe::Result<()> {
+    let cfg = kpxc::config::Config::load();
+    let size = cfg.window_size.unwrap_or((1100.0, 720.0));
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("KeePassXC")
+            .with_app_id(kpxc::install::APP_ID)
+            .with_inner_size([size.0, size.1])
+            .with_min_inner_size([760.0, 480.0])
+            .with_icon(std::sync::Arc::new(icons::window_icon()))
+            .with_drag_and_drop(true),
+        persist_window: false,
+        ..Default::default()
+    };
+    eframe::run_native("KeePassXC", options, Box::new(move |cc| Ok(Box::new(app::KpApp::new(cc, files)))))
+}

@@ -1,0 +1,74 @@
+[package]
+name = "keepassxc-rs"
+version = "2.8.0"
+edition = "2021"
+description = "KeePassXC-compatible cross-platform password manager, rewritten in pure Rust (offline only)"
+license = "GPL-3.0-or-later"
+default-run = "keepassxc-rs"
+publish = false
+
+[lib]
+name = "kpxc"
+path = "src/lib.rs"
+
+[[bin]]
+name = "keepassxc-rs"
+path = "src/main.rs"
+
+[[bin]]
+name = "keepassxc-rs-cli"
+path = "src/bin/cli.rs"
+
+[dependencies]
+# GUI (pure Rust; OpenGL + Wayland/X11 are loaded from the system at runtime).
+# Deliberately NO accesskit/web/persistence features: no D-Bus, no network.
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
+egui = { version = "0.31", default-features = false, features = ["default_fonts"] }
+egui_extras = { version = "0.31", default-features = false }
+resvg = { version = "0.45", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "bmp", "gif"] }
+
+# Cryptography (RustCrypto, pure Rust)
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc", "block-padding"] }
+twofish = "0.7"
+chacha20 = "0.9"
+salsa20 = "0.10"
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "zeroize"] }
+sha2 = "0.10"
+sha1 = "0.10"
+hmac = "0.12"
+rand = "0.8"
+zeroize = { version = "1", features = ["derive"] }
+
+# Formats
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+quick-xml = "0.31"
+base64 = "0.22"
+hex = "0.4"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+csv = "1"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+
+# Misc
+regex = "1"
+zxcvbn = "3"
+clap = { version = "4", features = ["derive"] }
+rpassword = "7"
+thiserror = "1"
+qrcode = { version = "0.14", default-features = false }
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "unwind"
+
+# Crypto/KDF code is unbearably slow unoptimized; optimize deps even in debug.
+[profile.dev.package."*"]
+opt-level = 3
