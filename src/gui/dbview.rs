@@ -17,6 +17,8 @@ use kpxc::core::totp::TotpSettings;
 struct DragEntries(Vec<Uuid>);
 #[derive(Clone)]
 struct DragGroup(Uuid);
+#[derive(Clone)]
+struct DragColumn(Col);
 
 /// Entries shown in the table (search results or the selected group), sorted.
 pub fn visible_entries(o: &OpenDb, cfg: &Config) -> Vec<Uuid> {
@@ -379,56 +381,19 @@ fn group_row(
 
 fn entry_table(ui: &mut Ui, icons: &mut Icons, o: &mut OpenDb, cfg: &Config, list: &[Uuid], actions: &mut Vec<Action>) {
     let searching = !o.search.trim().is_empty();
-    let c = &cfg.columns;
-    let mut cols: Vec<(Col, &str)> = vec![];
-    if searching || c.group {
-        cols.push((Col::Group, "Group"));
-    }
-    if c.title {
-        cols.push((Col::Title, "Title"));
-    }
-    if c.username {
-        cols.push((Col::Username, "Username"));
-    }
-    if c.password {
-        cols.push((Col::Password, "Password"));
-    }
-    if c.url {
-        cols.push((Col::Url, "URL"));
-    }
-    if c.notes {
-        cols.push((Col::Notes, "Notes"));
-    }
-    if c.expires {
-        cols.push((Col::Expires, "Expires"));
-    }
-    if c.created {
-        cols.push((Col::Created, "Created"));
-    }
-    if c.modified {
-        cols.push((Col::Modified, "Modified"));
-    }
-    if c.accessed {
-        cols.push((Col::Accessed, "Accessed"));
-    }
-    if c.attachments {
-        cols.push((Col::Attachments, "📎"));
-    }
-    if c.size {
-        cols.push((Col::Size, "Size"));
-    }
-    if c.totp {
-        cols.push((Col::Totp, "TOTP"));
-    }
+    // User's column order; the Group column is always shown in search results.
+    let mut cols: Vec<Col> =
+        Col::ordered(&cfg.columns).into_iter().filter(|c| c.shown(&cfg.columns) || (*c == Col::Group && searching)).collect();
     if cols.is_empty() {
-        cols.push((Col::Title, "Title"));
+        cols.push(Col::Title);
     }
     let row_h = if cfg.compact_mode { 20.0 } else { 24.0 };
     let scroll_to = if o.scroll_to_selected { o.selected.last().and_then(|u| list.iter().position(|x| x == u)) } else { None };
     o.scroll_to_selected = false;
 
+    let layout_key: Vec<&str> = cols.iter().map(|c| c.key()).collect();
     let mut table = TableBuilder::new(ui)
-        .id_salt("entry-table")
+        .id_salt(("entry-table", layout_key))
         .striped(true)
         .resizable(true)
         .sense(Sense::click_and_drag())
@@ -438,7 +403,7 @@ fn entry_table(ui: &mut Ui, icons: &mut Icons, o: &mut OpenDb, cfg: &Config, lis
     if let Some(r) = scroll_to {
         table = table.scroll_to_row(r, Some(Align::Center));
     }
-    for (i, (col, _)) in cols.iter().enumerate() {
+    for (i, col) in cols.iter().enumerate() {
         let last = i == cols.len() - 1;
         let w = match col {
             Col::Title => 200.0,
@@ -463,17 +428,54 @@ fn entry_table(ui: &mut Ui, icons: &mut Icons, o: &mut OpenDb, cfg: &Config, lis
 
     table
         .header(row_h, |mut header| {
-            for (col, name) in &cols {
+            for col in &cols {
                 header.col(|ui| {
+                    // Whole header cell: click = sort, drag = reorder, right click = column menu.
+                    let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
                     let arrow = match o.sort {
                         Some((c, true)) if c == *col => " ⏶",
                         Some((c, false)) if c == *col => " ⏷",
                         _ => "",
                     };
-                    let r = ui.add(egui::Label::new(RichText::new(format!("{name}{arrow}")).strong()).sense(Sense::click()).truncate());
-                    if r.clicked() {
+                    let title = if *col == Col::Attachments { "📎".to_string() } else { col.label().to_string() };
+                    ui.painter().with_clip_rect(rect).text(
+                        rect.left_center() + Vec2::new(2.0, 0.0),
+                        egui::Align2::LEFT_CENTER,
+                        format!("{title}{arrow}"),
+                        egui::FontId::proportional(13.5),
+                        ui.visuals().strong_text_color(),
+                    );
+                    if resp.clicked() {
                         sort_change = Some(*col);
                     }
+                    if resp.drag_started() {
+                        egui::DragAndDrop::set_payload(ui.ctx(), DragColumn(*col));
+                    }
+                    if resp.dnd_hover_payload::<DragColumn>().is_some_and(|p| p.0 != *col) {
+                        let x = rect.left() + 1.0;
+                        ui.painter().line_segment(
+                            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                            egui::Stroke::new(3.0_f32, ui.visuals().selection.bg_fill),
+                        );
+                    }
+                    if let Some(p) = resp.dnd_release_payload::<DragColumn>() {
+                        if p.0 != *col {
+                            actions.push(Action::MoveColumn(p.0, *col));
+                        }
+                    }
+                    resp.on_hover_text("Click to sort · drag to move · right-click for columns").context_menu(|ui| {
+                        for c in Col::ALL {
+                            let mut shown = c.shown(&cfg.columns);
+                            if ui.checkbox(&mut shown, c.label()).clicked() {
+                                actions.push(Action::ToggleColumn(c));
+                            }
+                        }
+                        ui.separator();
+                        if ui.button("Reset to defaults").clicked() {
+                            actions.push(Action::ResetColumns);
+                            ui.close_menu();
+                        }
+                    });
                 });
             }
         })
@@ -486,7 +488,7 @@ fn entry_table(ui: &mut Ui, icons: &mut Icons, o: &mut OpenDb, cfg: &Config, lis
                 row.set_selected(selected);
                 let fg = widgets::parse_color(&e.foreground_color);
                 let bg = widgets::parse_color(&e.background_color);
-                for (col, _) in &cols {
+                for col in &cols {
                     let (_, resp) = row.col(|ui| {
                         if let (Some(bg), false) = (bg, selected) {
                             ui.painter().rect_filled(ui.max_rect().expand2(Vec2::new(4.0, 2.0)), 0.0, bg);
@@ -632,7 +634,7 @@ fn entry_table(ui: &mut Ui, icons: &mut Icons, o: &mut OpenDb, cfg: &Config, lis
         let payload = if o.selected.contains(&uuid) { o.selected.clone() } else { vec![uuid] };
         egui::DragAndDrop::set_payload(ui.ctx(), DragEntries(payload));
     }
-    if egui::DragAndDrop::has_payload_of_type::<DragEntries>(ui.ctx()) {
+    if egui::DragAndDrop::has_payload_of_type::<DragEntries>(ui.ctx()) || egui::DragAndDrop::has_payload_of_type::<DragColumn>(ui.ctx()) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
     }
 }

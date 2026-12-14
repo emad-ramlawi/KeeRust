@@ -1,10 +1,95 @@
 //! Application settings page (General / Security), like KeePassXC's SettingsWidget.
 
-use egui::{Context, RichText, Ui, Vec2};
+use egui::{Context, RichText, Sense, Ui, Vec2};
 
 use super::app::*;
 use super::widgets;
-use kpxc::config::{Config, DoubleClickAction, Theme};
+use kpxc::config::{Columns, Config, DoubleClickAction, Theme};
+
+/// Drag payload: index of the column row being moved in the settings list.
+#[derive(Clone, Copy)]
+struct DragColumnRow(usize);
+
+/// Reorderable column list: drag a row (or use ▲▼) to change the order, tick to show.
+fn columns_editor(ui: &mut Ui, columns: &mut Columns) {
+    ui.label(
+        RichText::new(
+            "Drag rows to change the column order, tick to show a column. You can also drag the column headers in the main window.",
+        )
+        .small()
+        .weak(),
+    );
+    ui.add_space(4.0);
+    let mut order = Col::ordered(columns);
+    let mut moved: Option<(usize, usize)> = None;
+    let dragging = egui::DragAndDrop::has_payload_of_type::<DragColumnRow>(ui.ctx());
+    egui::Frame::new()
+        .fill(ui.visuals().extreme_bg_color)
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+        .corner_radius(3.0)
+        .inner_margin(4)
+        .show(ui, |ui| {
+            ui.set_width(340.0);
+            for (i, col) in order.iter().enumerate() {
+                let row = ui.horizontal(|ui| {
+                    // Drag handle
+                    let (handle, resp) = ui.allocate_exact_size(Vec2::new(18.0, 22.0), Sense::drag());
+                    let color = if resp.hovered() { ui.visuals().strong_text_color() } else { ui.visuals().weak_text_color() };
+                    for dy in [-4.0, 0.0, 4.0] {
+                        let y = handle.center().y + dy;
+                        ui.painter().line_segment(
+                            [egui::pos2(handle.left() + 4.0, y), egui::pos2(handle.right() - 4.0, y)],
+                            egui::Stroke::new(1.5_f32, color),
+                        );
+                    }
+                    if resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                    }
+                    if resp.drag_started() {
+                        egui::DragAndDrop::set_payload(ui.ctx(), DragColumnRow(i));
+                    }
+                    let label = if *col == Col::Group { "Group (always shown when searching)" } else { col.label() };
+                    ui.checkbox(col.flag(columns), label);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add_enabled(i + 1 < order.len(), egui::Button::new("▼").small()).on_hover_text("Move down").clicked() {
+                            moved = Some((i, i + 1));
+                        }
+                        if ui.add_enabled(i > 0, egui::Button::new("▲").small()).on_hover_text("Move up").clicked() {
+                            moved = Some((i, i - 1));
+                        }
+                    });
+                });
+                // The whole row is a drop target; show where the column will land.
+                let target = ui.interact(row.response.rect, ui.id().with(("column-row", i)), Sense::hover());
+                if let Some(p) = target.dnd_hover_payload::<DragColumnRow>() {
+                    if p.0 != i {
+                        let r = row.response.rect;
+                        let y = if p.0 < i { r.bottom() } else { r.top() };
+                        ui.painter().line_segment(
+                            [egui::pos2(r.left(), y), egui::pos2(r.right(), y)],
+                            egui::Stroke::new(2.5_f32, ui.visuals().selection.bg_fill),
+                        );
+                    }
+                }
+                if let Some(p) = target.dnd_release_payload::<DragColumnRow>() {
+                    moved = Some((p.0, i));
+                }
+            }
+        });
+    if dragging {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    }
+    if let Some((from, to)) = moved {
+        if from != to && from < order.len() && to < order.len() {
+            let col = order.remove(from);
+            order.insert(to, col);
+            columns.order = order.iter().map(|c| c.key().to_string()).collect();
+        }
+    }
+    if ui.button("Reset columns to defaults").clicked() {
+        *columns = Columns::default();
+    }
+}
 
 pub struct AppSettingsPage {
     pub cfg: Config,
@@ -72,22 +157,7 @@ impl AppSettingsPage {
         ui.checkbox(&mut c.show_tags_view, "Show Searches and Tags panel");
         ui.checkbox(&mut c.monospace_notes, "Use monospaced font for notes");
         widgets::section(ui, "Entry Table Columns");
-        let cols = &mut c.columns;
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut cols.title, "Title");
-            ui.checkbox(&mut cols.username, "Username");
-            ui.checkbox(&mut cols.password, "Password");
-            ui.checkbox(&mut cols.url, "URL");
-            ui.checkbox(&mut cols.notes, "Notes");
-            ui.checkbox(&mut cols.expires, "Expires");
-            ui.checkbox(&mut cols.created, "Created");
-            ui.checkbox(&mut cols.modified, "Modified");
-            ui.checkbox(&mut cols.accessed, "Accessed");
-            ui.checkbox(&mut cols.attachments, "Attachments");
-            ui.checkbox(&mut cols.size, "Size");
-            ui.checkbox(&mut cols.totp, "TOTP");
-            ui.checkbox(&mut cols.group, "Group");
-        });
+        columns_editor(ui, &mut c.columns);
         widgets::section(ui, "Searching");
         ui.checkbox(&mut c.search_case_sensitive, "Case sensitive search");
         ui.checkbox(&mut c.search_limit_to_group, "Limit search to selected group");

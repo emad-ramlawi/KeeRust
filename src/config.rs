@@ -36,6 +36,8 @@ pub struct Columns {
     pub size: bool,
     pub totp: bool,
     pub group: bool,
+    /// Column order (column keys). Unknown keys are ignored, missing columns are appended.
+    pub order: Vec<String>,
 }
 
 impl Default for Columns {
@@ -54,6 +56,7 @@ impl Default for Columns {
             size: false,
             totp: false,
             group: false,
+            order: vec![],
         }
     }
 }

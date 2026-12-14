@@ -17,7 +17,7 @@ use super::reports::ReportsView;
 use super::settings::AppSettingsPage;
 use super::theme;
 use super::widgets::{self, MsgKind};
-use kpxc::config::{Config, Theme};
+use kpxc::config::{Columns, Config, Theme};
 use kpxc::core::model::*;
 use kpxc::core::totp::TotpSettings;
 use kpxc::format::kdbx;
@@ -42,6 +42,120 @@ pub enum Col {
     Size,
     Totp,
     Group,
+}
+
+impl Col {
+    /// Default order (Group is only shown in search results unless enabled).
+    pub const ALL: [Col; 13] = [
+        Col::Group,
+        Col::Title,
+        Col::Username,
+        Col::Password,
+        Col::Url,
+        Col::Notes,
+        Col::Expires,
+        Col::Created,
+        Col::Modified,
+        Col::Accessed,
+        Col::Attachments,
+        Col::Size,
+        Col::Totp,
+    ];
+
+    /// Stable name used in the config file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Col::Title => "title",
+            Col::Username => "username",
+            Col::Password => "password",
+            Col::Url => "url",
+            Col::Notes => "notes",
+            Col::Expires => "expires",
+            Col::Created => "created",
+            Col::Modified => "modified",
+            Col::Accessed => "accessed",
+            Col::Attachments => "attachments",
+            Col::Size => "size",
+            Col::Totp => "totp",
+            Col::Group => "group",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Col::Title => "Title",
+            Col::Username => "Username",
+            Col::Password => "Password",
+            Col::Url => "URL",
+            Col::Notes => "Notes",
+            Col::Expires => "Expires",
+            Col::Created => "Created",
+            Col::Modified => "Modified",
+            Col::Accessed => "Accessed",
+            Col::Attachments => "Attachments",
+            Col::Size => "Size",
+            Col::Totp => "TOTP",
+            Col::Group => "Group",
+        }
+    }
+
+    /// Visibility flag of this column in the settings.
+    pub fn flag(self, c: &mut Columns) -> &mut bool {
+        match self {
+            Col::Title => &mut c.title,
+            Col::Username => &mut c.username,
+            Col::Password => &mut c.password,
+            Col::Url => &mut c.url,
+            Col::Notes => &mut c.notes,
+            Col::Expires => &mut c.expires,
+            Col::Created => &mut c.created,
+            Col::Modified => &mut c.modified,
+            Col::Accessed => &mut c.accessed,
+            Col::Attachments => &mut c.attachments,
+            Col::Size => &mut c.size,
+            Col::Totp => &mut c.totp,
+            Col::Group => &mut c.group,
+        }
+    }
+
+    pub fn shown(self, c: &Columns) -> bool {
+        match self {
+            Col::Title => c.title,
+            Col::Username => c.username,
+            Col::Password => c.password,
+            Col::Url => c.url,
+            Col::Notes => c.notes,
+            Col::Expires => c.expires,
+            Col::Created => c.created,
+            Col::Modified => c.modified,
+            Col::Accessed => c.accessed,
+            Col::Attachments => c.attachments,
+            Col::Size => c.size,
+            Col::Totp => c.totp,
+            Col::Group => c.group,
+        }
+    }
+
+    /// All columns in the user's order.
+    pub fn ordered(c: &Columns) -> Vec<Col> {
+        let mut order: Vec<Col> = c.order.iter().filter_map(|k| Col::ALL.into_iter().find(|col| col.key() == k)).collect();
+        order.dedup();
+        for col in Col::ALL {
+            if !order.contains(&col) {
+                order.push(col);
+            }
+        }
+        order
+    }
+
+    /// Move `from` to the position of `to` (after it when moving right, before it when moving left).
+    pub fn move_to(c: &mut Columns, from: Col, to: Col) {
+        let mut order = Col::ordered(c);
+        let (Some(fi), Some(ti)) = (order.iter().position(|x| *x == from), order.iter().position(|x| *x == to)) else { return };
+        let col = order.remove(fi);
+        order.insert(ti, col);
+        c.order = order.iter().map(|x| x.key().to_string()).collect();
+    }
 }
 
 pub enum View {
@@ -269,6 +383,10 @@ pub enum Action {
     CloseCurrent,
     FocusSearch,
     Minimize,
+    /// Drag & drop of a column header: move the first column to the second one's place.
+    MoveColumn(Col, Col),
+    ToggleColumn(Col),
+    ResetColumns,
     FileDialog(FileAction),
 }
 
@@ -1958,6 +2076,19 @@ impl KpApp {
                 self.close_tab(cur, false);
             }
             Action::FocusSearch => self.search_focus_request = true,
+            Action::MoveColumn(from, to) => {
+                Col::move_to(&mut self.cfg.columns, from, to);
+                self.cfg.save();
+            }
+            Action::ToggleColumn(col) => {
+                let flag = col.flag(&mut self.cfg.columns);
+                *flag = !*flag;
+                self.cfg.save();
+            }
+            Action::ResetColumns => {
+                self.cfg.columns = Columns::default();
+                self.cfg.save();
+            }
             Action::Minimize => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
             Action::FileDialog(fa) => self.open_file_dialog(fa),
         }
@@ -1996,3 +2127,22 @@ pub const SEARCH_HELP: &str = "Search terms (KeePassXC syntax):\n\
   *term         raw regular expression\n\
   \"two words\"   quoted phrase\n\
 Wildcards: * (any), ? (one char), | (or)";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn column_order_moves_and_survives_unknown_keys() {
+        let mut c = Columns { order: vec!["bogus".into(), "url".into(), "title".into()], ..Columns::default() };
+        let order = Col::ordered(&c);
+        assert_eq!(order.len(), Col::ALL.len());
+        assert_eq!(&order[..2], &[Col::Url, Col::Title]);
+        // dragging Title onto URL puts it first; dragging it onto Notes moves it right
+        Col::move_to(&mut c, Col::Title, Col::Url);
+        assert_eq!(&Col::ordered(&c)[..2], &[Col::Title, Col::Url]);
+        Col::move_to(&mut c, Col::Title, Col::Notes);
+        let o = Col::ordered(&c);
+        assert!(o.iter().position(|x| *x == Col::Title) > o.iter().position(|x| *x == Col::Notes));
+    }
+}
