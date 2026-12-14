@@ -22,6 +22,9 @@ use kpxc::core::model::*;
 use kpxc::core::totp::TotpSettings;
 use kpxc::format::kdbx;
 use kpxc::format::keys::CompositeKey;
+use zeroize::Zeroizing;
+
+pub use kpxc::fsutil::write_private;
 
 // ------------------------------------------------------------------------------------------
 // State types
@@ -223,7 +226,7 @@ pub fn file_mtime(p: &Path) -> Option<SystemTime> {
 }
 
 pub struct UnlockForm {
-    pub password: String,
+    pub password: Zeroizing<String>,
     pub show_password: bool,
     pub keyfile: Option<PathBuf>,
     pub show_keyfile: bool,
@@ -235,7 +238,7 @@ pub struct UnlockForm {
 impl UnlockForm {
     pub fn new(keyfile: Option<PathBuf>) -> UnlockForm {
         UnlockForm {
-            password: String::new(),
+            password: Zeroizing::default(),
             show_password: false,
             show_keyfile: keyfile.is_some(),
             keyfile,
@@ -394,7 +397,7 @@ pub enum Action {
 /// clipboard managers do not keep a history of secrets).
 pub struct Clip {
     cb: Option<arboard::Clipboard>,
-    pending: Option<(zeroize::Zeroizing<String>, Instant)>,
+    pending: Option<(Zeroizing<String>, Instant)>,
 }
 
 impl Clip {
@@ -417,7 +420,7 @@ impl Clip {
         if !ok {
             ctx.copy_text(text.to_string());
         }
-        self.pending = Some((zeroize::Zeroizing::new(text.to_string()), Instant::now()));
+        self.pending = Some((Zeroizing::new(text.to_string()), Instant::now()));
     }
     pub fn tick(&mut self, ctx: &Context, enabled: bool, secs: u32) {
         if let Some((text, t)) = &self.pending {
@@ -482,6 +485,10 @@ pub struct KpApp {
     pub was_minimized: bool,
     pub applied_theme: Option<(bool, bool)>,
     pub search_focus_request: bool,
+    /// The search field is expanded (otherwise only the search button is shown).
+    pub search_open: bool,
+    /// Bumped when the columns are reset, so the entry table forgets its current widths.
+    pub columns_epoch: u32,
     /// Last time the desktop colour scheme was checked (theme "Automatic").
     pub theme_checked: Option<Instant>,
 }
@@ -499,9 +506,8 @@ pub enum JobResult {
 // ------------------------------------------------------------------------------------------
 
 impl KpApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, files: Vec<PathBuf>) -> KpApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, cfg: Config, files: Vec<PathBuf>) -> KpApp {
         theme::install_fonts(&cc.egui_ctx);
-        let cfg = Config::load();
         cc.egui_ctx.set_zoom_factor(cfg.ui_scale.clamp(0.6, 2.5));
         let mut app = KpApp {
             cfg,
@@ -523,6 +529,8 @@ impl KpApp {
             was_minimized: false,
             applied_theme: None,
             search_focus_request: false,
+            search_open: false,
+            columns_epoch: 0,
             theme_checked: None,
         };
         let mut to_open: Vec<PathBuf> = vec![];
@@ -601,7 +609,7 @@ impl KpApp {
             form.busy = Some(rx);
             std::thread::spawn(move || {
                 let res = (|| -> Result<Database, String> {
-                    let data = zeroize::Zeroizing::new(std::fs::read(&path).map_err(|e| e.to_string())?);
+                    let data = Zeroizing::new(std::fs::read(&path).map_err(|e| e.to_string())?);
                     let mut key = CompositeKey::new();
                     if let Some(k) = &keyfile {
                         key.set_keyfile(Some(k)).map_err(|e| e.to_string())?;
@@ -761,7 +769,12 @@ impl KpApp {
                 (Mode::Save, "Create a key file", vec![KEYFILE, ALL], start.map(|d| d.join("Passwords.keyx")))
             }
             FileAction::AddAttachment => (Mode::Open, "Select files", vec![ALL], start),
-            FileAction::SaveAttachment(name, _) => (Mode::Save, "Save attachment", vec![ALL], start.map(|d| d.join(name))),
+            // Attachment names come from the database file: keep only the final component so a name
+            // like "../../.bashrc" can never point the save dialog outside the chosen folder.
+            FileAction::SaveAttachment(name, _) => {
+                let name = Path::new(name).file_name().map(|n| n.to_owned()).unwrap_or_else(|| "attachment".into());
+                (Mode::Save, "Save attachment", vec![ALL], start.map(|d| d.join(name)))
+            }
             FileAction::AddCustomIcon => (Mode::Open, "Select image", vec![IMAGES, ALL], start),
             FileAction::ImportCsv => (Mode::Open, "Import CSV file", vec![CSV, ALL], start),
             FileAction::ImportKdb1 => (Mode::Open, "Import KeePass 1 database", vec![KDB, ALL], start),
@@ -901,6 +914,7 @@ impl eframe::App for KpApp {
         // bug where IBus commits are dropped after the first character ("one letter per field").
         ctx.output_mut(|o| o.ime = None);
 
+        self.remember_window_size(ctx);
         ctx.request_repaint_after(Duration::from_secs(1));
     }
 
@@ -912,6 +926,26 @@ impl eframe::App for KpApp {
 }
 
 impl KpApp {
+    /// Track the window size so it is restored next time (saved with the config on exit).
+    fn remember_window_size(&mut self, ctx: &Context) {
+        let (maximized, minimized, fullscreen) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.maximized, v.minimized, v.fullscreen)
+        });
+        let w = &mut self.cfg.window;
+        if let Some(m) = maximized {
+            w.maximized = m;
+        }
+        // Keep the normal size while maximized/minimized/fullscreen so un-maximizing restores it.
+        // (`viewport().inner_rect` needs a window position, which Wayland never reports, so use
+        // the screen rect; it is in zoomed points while the window size is set in logical points.)
+        if !w.maximized && minimized != Some(true) && fullscreen != Some(true) {
+            let size = ctx.screen_rect().size() * ctx.zoom_factor();
+            w.width = size.x;
+            w.height = size.y;
+        }
+    }
+
     fn update_title(&mut self, ctx: &Context) {
         let title = match self.tabs.get(self.cur) {
             Some(t) if matches!(self.page, Page::Main) => format!("{} - KeePassXC", t.title()),
@@ -1392,15 +1426,33 @@ impl KpApp {
             a(widgets::tool_button(ui, icons, "password-generator", "Password Generator (Ctrl+G)", true), Action::Generator, acts);
             a(widgets::tool_button(ui, icons, "configure", "Settings (Ctrl+,)", true), Action::AppSettings, acts);
 
-            // Search box (right aligned)
+            // Search (right aligned): a search button that expands into a compact field.
             if let Some(o) = self.tabs.get_mut(self.cur).and_then(|t| t.open_mut()) {
                 if matches!(o.view, View::Browse) && matches!(self.page, Page::Main) {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.add(self.icons.action(ui.ctx(), "system-help", 16.0)).on_hover_text(SEARCH_HELP);
+                        if self.search_focus_request {
+                            self.search_open = true;
+                        }
+                        if !self.search_open && o.search.is_empty() {
+                            if widgets::tool_button(ui, &mut self.icons, "system-search", "Search (Ctrl+F)", true) {
+                                self.search_open = true;
+                                self.search_focus_request = true;
+                                ui.ctx().request_repaint();
+                            }
+                            return;
+                        }
+                        let help_id = egui::Id::new("search-help");
+                        let help = ui
+                            .add(egui::Button::image(self.icons.action(ui.ctx(), "system-help", 16.0)).frame(false))
+                            .on_hover_text("Search help");
+                        if help.clicked() {
+                            ui.memory_mut(|m| m.toggle_popup(help_id));
+                        }
+                        egui::popup_below_widget(ui, help_id, &help, egui::PopupCloseBehavior::CloseOnClickOutside, search_help);
                         let resp = ui.add(
                             egui::TextEdit::singleline(&mut o.search)
                                 .hint_text("Search (Ctrl+F)…")
-                                .desired_width(260.0)
+                                .desired_width(200.0)
                                 .id(egui::Id::new("main-search")),
                         );
                         if self.search_focus_request {
@@ -1411,14 +1463,20 @@ impl KpApp {
                             o.last_search_input = Instant::now();
                             o.selected.clear();
                         }
-                        if resp.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                        if (resp.has_focus() || resp.lost_focus()) && ui.input(|i| i.key_pressed(Key::Escape)) {
                             o.search.clear();
+                            resp.surrender_focus();
                         }
                         if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                             // Select first result like KeePassXC
                             o.select_first = true;
                         }
                         ui.add(self.icons.action(ui.ctx(), "system-search", 16.0));
+                        // Collapse back to the button once the field is empty and no longer in use.
+                        let help_open = ui.memory(|m| m.is_popup_open(help_id));
+                        if o.search.is_empty() && !resp.has_focus() && !help_open && !help.hovered() {
+                            self.search_open = false;
+                        }
                     });
                 }
             }
@@ -1941,8 +1999,15 @@ impl KpApp {
                     let u = u.trim().to_string();
                     if !u.is_empty() {
                         let full = if u.contains("://") { u } else { format!("https://{u}") };
+                        // A URL must start with a scheme (RFC 3986: a letter, then letters, digits, "+-.").
+                        // This also guarantees xdg-open never sees something that looks like an option.
+                        let scheme = full.split("://").next().unwrap_or("");
+                        let valid = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                            && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
                         if let Some(cmd) = full.strip_prefix("cmd://") {
                             self.show_banner(format!("Command URLs are not executed for safety: {cmd}"), MsgKind::Warning);
+                        } else if !valid {
+                            self.show_banner("This URL is not valid and was not opened.", MsgKind::Warning);
                         } else {
                             // Hand the URL to the user's default browser (explicit user action).
                             let _ = std::process::Command::new("xdg-open")
@@ -2075,7 +2140,10 @@ impl KpApp {
             Action::CloseCurrent => {
                 self.close_tab(cur, false);
             }
-            Action::FocusSearch => self.search_focus_request = true,
+            Action::FocusSearch => {
+                self.search_focus_request = true;
+                ctx.request_repaint();
+            }
             Action::MoveColumn(from, to) => {
                 Col::move_to(&mut self.cfg.columns, from, to);
                 self.cfg.save();
@@ -2087,6 +2155,7 @@ impl KpApp {
             }
             Action::ResetColumns => {
                 self.cfg.columns = Columns::default();
+                self.columns_epoch += 1;
                 self.cfg.save();
             }
             Action::Minimize => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
@@ -2104,29 +2173,32 @@ pub fn references_entry(db: &Database, uuid: Uuid) -> bool {
         .any(|e| e.uuid != uuid && e.attributes.iter().any(|a| a.value.contains("{REF:") && a.value.to_uppercase().contains(&needle)))
 }
 
-pub fn write_private(p: &Path, data: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut f = opts.open(p)?;
-    f.write_all(data)
-}
+/// Search syntax (KeePassXC compatible), shown from the "?" button next to the search field.
+const SEARCH_HELP: &[(&str, &str)] = &[
+    ("word", "Match title, username, URL, notes and tags"),
+    ("title:  user:  pw:  url:  notes:", "Match one field (also username:, password:)"),
+    ("attr:  attach:  group:  tag:  uuid:", "Match attributes, attachment names, group, tag or UUID"),
+    ("_Name:value", "Match the custom attribute \"Name\""),
+    ("is:expired  is:expired-7", "Expired entries, or expiring within 7 days"),
+    ("is:weak  has:totp", "Weak passwords, or entries with TOTP"),
+    ("-term  !term", "Exclude matches"),
+    ("+term", "Exact match (case sensitive)"),
+    ("*term", "Regular expression"),
+    ("\"two words\"", "Quoted phrase"),
+    ("*  ?  |", "Wildcards: any text, a single character, either side (or)"),
+];
 
-pub const SEARCH_HELP: &str = "Search terms (KeePassXC syntax):\n\
-  word          match title, username, URL, notes, tags\n\
-  field:word    title: user(name): pw/password: url: notes: attr: attach:\n\
-                group: tag: is:expired  is:expired-7  is:weak  has:totp  uuid:\n\
-  _Attr:value   match a custom attribute value\n\
-  -term / !term exclude matches\n\
-  +term         exact match (case sensitive)\n\
-  *term         raw regular expression\n\
-  \"two words\"   quoted phrase\n\
-Wildcards: * (any), ? (one char), | (or)";
+fn search_help(ui: &mut egui::Ui) {
+    ui.strong("Search terms");
+    ui.add_space(4.0);
+    egui::Grid::new("search-help-grid").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
+        for (term, what) in SEARCH_HELP {
+            ui.label(RichText::new(*term).monospace());
+            ui.label(*what);
+            ui.end_row();
+        }
+    });
+}
 
 #[cfg(test)]
 mod tests {

@@ -1,6 +1,7 @@
 //! Application settings, stored locally in `$XDG_CONFIG_HOME/keepassxc-rs/keepassxc.toml`.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::core::generator::{PassphraseOptions, PasswordOptions};
@@ -38,6 +39,8 @@ pub struct Columns {
     pub group: bool,
     /// Column order (column keys). Unknown keys are ignored, missing columns are appended.
     pub order: Vec<String>,
+    /// Column widths in points, by column key. The last visible column always fills the rest.
+    pub widths: BTreeMap<String, f32>,
 }
 
 impl Default for Columns {
@@ -57,7 +60,40 @@ impl Default for Columns {
             totp: false,
             group: false,
             order: vec![],
+            widths: BTreeMap::new(),
         }
+    }
+}
+
+/// Window and panel geometry, remembered between sessions.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowLayout {
+    /// Inner window size in points.
+    pub width: f32,
+    pub height: f32,
+    pub maximized: bool,
+    /// Width of the group tree on the left.
+    pub groups_width: f32,
+    /// Height of the entry preview at the bottom.
+    pub preview_height: f32,
+}
+
+impl Default for WindowLayout {
+    fn default() -> Self {
+        WindowLayout { width: 1100.0, height: 720.0, maximized: false, groups_width: 220.0, preview_height: 210.0 }
+    }
+}
+
+impl WindowLayout {
+    /// Replace values a hand-edited or corrupted config could make unusable.
+    fn sanitize(&mut self) {
+        let d = WindowLayout::default();
+        let fix = |v: f32, min: f32, max: f32, default: f32| if v.is_finite() { v.clamp(min, max) } else { default };
+        self.width = fix(self.width, 760.0, 16384.0, d.width);
+        self.height = fix(self.height, 480.0, 16384.0, d.height);
+        self.groups_width = fix(self.groups_width, 140.0, 600.0, d.groups_width);
+        self.preview_height = fix(self.preview_height, 110.0, 600.0, d.preview_height);
     }
 }
 
@@ -109,6 +145,7 @@ pub struct Config {
     pub last_open_files: Vec<PathBuf>,
     pub last_key_files: Vec<(PathBuf, PathBuf)>,
     pub last_dir: Option<PathBuf>,
+    pub window: WindowLayout,
 }
 
 impl Default for Config {
@@ -152,6 +189,7 @@ impl Default for Config {
             last_open_files: vec![],
             last_key_files: vec![],
             last_dir: None,
+            window: WindowLayout::default(),
         }
     }
 }
@@ -174,25 +212,19 @@ impl Config {
     }
 
     pub fn load() -> Config {
-        match std::fs::read_to_string(Self::path()) {
-            Ok(s) => toml::from_str(&s).unwrap_or_default(),
-            Err(_) => Config::default(),
-        }
+        let mut cfg: Config = std::fs::read_to_string(Self::path()).ok().and_then(|s| toml::from_str(&s).ok()).unwrap_or_default();
+        cfg.window.sanitize();
+        cfg.columns.widths.retain(|_, w| w.is_finite() && *w >= 30.0 && *w <= 4000.0);
+        cfg
     }
 
     pub fn save(&self) {
         let dir = config_dir();
         let _ = std::fs::create_dir_all(&dir);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
-        }
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
         if let Ok(s) = toml::to_string_pretty(self) {
-            let tmp = dir.join("keepassxc.toml.tmp");
-            if std::fs::write(&tmp, s).is_ok() {
-                let _ = std::fs::rename(&tmp, Self::path());
-            }
+            let _ = crate::fsutil::write_atomic(&Self::path(), s.as_bytes(), crate::fsutil::PRIVATE);
         }
     }
 

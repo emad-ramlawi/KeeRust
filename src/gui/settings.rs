@@ -249,6 +249,10 @@ impl KpApp {
                 c.last_open_files = self.cfg.last_open_files.clone();
                 c.last_key_files = self.cfg.last_key_files.clone();
                 c.last_dir = self.cfg.last_dir.clone();
+                c.window = self.cfg.window.clone();
+                if c.columns.widths.is_empty() && !self.cfg.columns.widths.is_empty() {
+                    self.columns_epoch += 1; // columns were reset: drop the table's remembered widths
+                }
                 if !c.remember_last_key_files {
                     c.last_key_files.clear();
                 }

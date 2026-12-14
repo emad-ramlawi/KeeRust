@@ -5,6 +5,7 @@ use std::sync::mpsc::channel;
 
 use egui::{Align, Color32, ColorImage, Context, Layout, RichText, TextureHandle, TextureOptions, Ui, Vec2};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use super::app::*;
 use super::icons::Icons;
@@ -25,8 +26,8 @@ pub struct Wizard {
     cipher: Cipher,
     kdf: Kdf,
     kdbx3: bool,
-    password: String,
-    confirm: String,
+    password: Zeroizing<String>,
+    confirm: Zeroizing<String>,
     show_pw: bool,
     keyfile: Option<PathBuf>,
     error: Option<String>,
@@ -48,7 +49,7 @@ pub struct CsvImportDlg {
 pub struct CredDlg {
     kdb: bool,
     path: PathBuf,
-    password: String,
+    password: Zeroizing<String>,
     show_pw: bool,
     keyfile: Option<PathBuf>,
     same: bool,
@@ -57,7 +58,7 @@ pub struct CredDlg {
 
 pub struct TotpSetup {
     uuid: Uuid,
-    secret: String,
+    secret: Zeroizing<String>,
     mode: u8, // 0 default, 1 steam, 2 custom
     algorithm: Algorithm,
     step: u64,
@@ -95,8 +96,8 @@ impl Modal {
             cipher: Cipher::Aes256,
             kdf: Kdf::default_argon2id(),
             kdbx3: false,
-            password: String::new(),
-            confirm: String::new(),
+            password: Zeroizing::default(),
+            confirm: Zeroizing::default(),
             show_pw: false,
             keyfile: None,
             error: None,
@@ -120,7 +121,7 @@ impl Modal {
         Modal::Kdb1(Box::new(CredDlg {
             kdb: true,
             path,
-            password: String::new(),
+            password: Zeroizing::default(),
             show_pw: false,
             keyfile: None,
             same: false,
@@ -131,7 +132,7 @@ impl Modal {
         Modal::Merge(Box::new(CredDlg {
             kdb: false,
             path,
-            password: String::new(),
+            password: Zeroizing::default(),
             show_pw: false,
             keyfile: None,
             same: true,
@@ -167,7 +168,7 @@ impl Modal {
         };
         Modal::TotpSetup(Box::new(TotpSetup {
             uuid: e.uuid,
-            secret: s.secret.clone(),
+            secret: Zeroizing::new(s.secret.clone()),
             mode,
             algorithm: s.algorithm,
             step: s.step,
@@ -517,7 +518,7 @@ impl KpApp {
                     title_row(ui, &mut self.icons, "totp-edit", "Setup TOTP");
                     egui::Grid::new("totp-setup").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
                         form_label(ui, "Secret Key:");
-                        ui.add(egui::TextEdit::singleline(&mut s.secret).hint_text("Base32 secret or otpauth:// URI").desired_width(300.0));
+                        widgets::secret_edit(ui, egui::TextEdit::singleline(&mut *s.secret).hint_text("Base32 secret or otpauth:// URI").desired_width(300.0));
                         ui.end_row();
                     });
                     ui.radio_value(&mut s.mode, 0, "Default RFC 6238 token settings");
@@ -870,7 +871,7 @@ fn wizard_ui(ui: &mut Ui, icons: &mut Icons, w: &mut Wizard) -> (bool, Option<Fi
                     ui.vertical(|ui| {
                         let (_, gen) = widgets::password_field(ui, icons, &mut w.password, &mut w.show_pw, "", true, 420.0);
                         if gen {
-                            w.password = kpxc::core::generator::PasswordOptions::default().generate();
+                            w.password = Zeroizing::new(kpxc::core::generator::PasswordOptions::default().generate());
                             w.confirm = w.password.clone();
                             w.show_pw = true;
                         }
@@ -878,7 +879,7 @@ fn wizard_ui(ui: &mut Ui, icons: &mut Icons, w: &mut Wizard) -> (bool, Option<Fi
                     });
                     ui.end_row();
                     form_label(ui, "Confirm password:");
-                    ui.add(egui::TextEdit::singleline(&mut w.confirm).password(!w.show_pw).desired_width(356.0));
+                    widgets::secret_edit(ui, egui::TextEdit::singleline(&mut *w.confirm).password(!w.show_pw).desired_width(356.0));
                     ui.end_row();
                 });
                 if !w.confirm.is_empty() && w.password != w.confirm {

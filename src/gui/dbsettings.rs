@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 
 use egui::{Context, RichText, Ui, Vec2};
+use zeroize::Zeroizing;
 
 use super::app::*;
 use super::icons::Icons;
@@ -25,8 +26,8 @@ pub struct DbSettingsEditor {
     recycle_bin: bool,
     // credentials
     change_password: bool,
-    new_password: String,
-    confirm_password: String,
+    new_password: Zeroizing<String>,
+    confirm_password: Zeroizing<String>,
     show_pw: bool,
     remove_password: bool,
     new_keyfile: Option<PathBuf>,
@@ -71,8 +72,8 @@ impl DbSettingsEditor {
             history_size_mib: if m.history_max_size >= 0 { (m.history_max_size / 1024 / 1024).max(1) } else { 6 },
             recycle_bin: m.recycle_bin_enabled,
             change_password: false,
-            new_password: String::new(),
-            confirm_password: String::new(),
+            new_password: Zeroizing::default(),
+            confirm_password: Zeroizing::default(),
             show_pw: false,
             remove_password: false,
             new_keyfile: None,
@@ -221,7 +222,7 @@ impl DbSettingsEditor {
                     let (_, gen) = widgets::password_field(ui, icons, &mut self.new_password, &mut self.show_pw, "", true, 380.0);
                     if gen {
                         let g = kpxc::core::generator::PasswordOptions::default();
-                        self.new_password = g.generate();
+                        self.new_password = Zeroizing::new(g.generate());
                         self.confirm_password = self.new_password.clone();
                         self.show_pw = true;
                     }
@@ -229,7 +230,10 @@ impl DbSettingsEditor {
                 });
                 ui.end_row();
                 form_label(ui, "Confirm password:");
-                ui.add(egui::TextEdit::singleline(&mut self.confirm_password).password(!self.show_pw).desired_width(316.0));
+                widgets::secret_edit(
+                    ui,
+                    egui::TextEdit::singleline(&mut *self.confirm_password).password(!self.show_pw).desired_width(316.0),
+                );
                 ui.end_row();
             });
             if !self.confirm_password.is_empty() && self.new_password != self.confirm_password {

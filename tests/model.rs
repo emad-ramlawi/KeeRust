@@ -1,3 +1,5 @@
+//! Model behaviour: recycle bin, history limits, moves, search syntax, references, merge, tags.
+
 use kpxc::core::merge::merge;
 use kpxc::core::model::*;
 use kpxc::core::search::search;

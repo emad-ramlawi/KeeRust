@@ -1,9 +1,10 @@
 //! Password Generator widget (Password / Passphrase tabs), like KeePassXC's PasswordGeneratorWidget.
 
 use egui::{Align, Layout, RichText, Ui};
+use zeroize::Zeroizing;
 
 use super::icons::Icons;
-use super::widgets::{icon_button, quality_color};
+use super::widgets::{icon_button, quality_color, secret_edit};
 use kpxc::config::Config;
 use kpxc::core::generator::{PassphraseOptions, PasswordOptions, WordCase};
 use kpxc::core::health::{self, Quality};
@@ -12,7 +13,7 @@ pub struct GeneratorState {
     pub passphrase: bool,
     pub pw: PasswordOptions,
     pub pp: PassphraseOptions,
-    pub value: String,
+    pub value: Zeroizing<String>,
     pub show: bool,
     entropy: f64,
 }
@@ -20,9 +21,9 @@ pub struct GeneratorState {
 #[derive(PartialEq, Eq)]
 pub enum GenResult {
     None,
-    Apply(String),
+    Apply(Zeroizing<String>),
     Close,
-    Copy(String),
+    Copy(Zeroizing<String>),
 }
 
 impl GeneratorState {
@@ -31,7 +32,7 @@ impl GeneratorState {
             passphrase: cfg.generator_mode_passphrase,
             pw: cfg.password.clone(),
             pp: cfg.passphrase.clone(),
-            value: String::new(),
+            value: Zeroizing::default(),
             show: true,
             entropy: 0.0,
         };
@@ -46,7 +47,7 @@ impl GeneratorState {
     }
 
     pub fn regenerate(&mut self) {
-        self.value = if self.passphrase { self.pp.generate() } else { self.pw.generate() };
+        self.value = Zeroizing::new(if self.passphrase { self.pp.generate() } else { self.pw.generate() });
         self.update_entropy();
     }
 
@@ -61,8 +62,8 @@ impl GeneratorState {
         // Generated value + buttons
         ui.horizontal(|ui| {
             let w = ui.available_width() - 76.0;
-            let r = ui
-                .add(egui::TextEdit::singleline(&mut self.value).password(!self.show).font(egui::FontId::monospace(15.0)).desired_width(w));
+            let te = egui::TextEdit::singleline(&mut *self.value).password(!self.show).font(egui::FontId::monospace(15.0)).desired_width(w);
+            let r = secret_edit(ui, te);
             if r.changed() {
                 self.update_entropy();
             }

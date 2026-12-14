@@ -1,3 +1,5 @@
+//! KDBX round trips for every cipher/KDF combination, XML export/import, key files and limits.
+
 use kpxc::core::model::*;
 use kpxc::core::totp::TotpSettings;
 use kpxc::crypto::{Cipher, Kdf};

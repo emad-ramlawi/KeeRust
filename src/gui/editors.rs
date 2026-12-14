@@ -18,7 +18,7 @@ pub enum EditOutcome {
     Cancel,
     File(FileAction),
     /// Copy a generated password through the app's auto-clearing clipboard.
-    Copy(String),
+    Copy(zeroize::Zeroizing<String>),
 }
 
 enum IconOutcome {
@@ -425,7 +425,7 @@ impl EntryEditor {
         });
         widgets::form_row(ui, lw, "Password:", |ui| {
             ui.vertical(|ui| {
-                let mut p = self.entry.password().to_string();
+                let mut p = zeroize::Zeroizing::new(self.entry.password().to_string());
                 let (r, gen) = widgets::password_field(ui, icons, &mut p, &mut self.show_pw, "", true, width);
                 if r.changed() {
                     self.entry.set_value(PASSWORD, &p);
@@ -538,7 +538,12 @@ impl EntryEditor {
                             }
                         });
                     } else {
-                        ui.add(egui::TextEdit::multiline(&mut a.value).desired_rows(5).desired_width(f32::INFINITY));
+                        let te = egui::TextEdit::multiline(&mut a.value).desired_rows(5).desired_width(f32::INFINITY);
+                        if a.protected {
+                            widgets::secret_edit(ui, te);
+                        } else {
+                            ui.add(te);
+                        }
                     }
                 } else {
                     ui.label(RichText::new("Select an attribute to edit it").weak());

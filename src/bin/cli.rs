@@ -1,5 +1,7 @@
 //! keepassxc-rs-cli: command line interface compatible with `keepassxc-cli`.
 
+#![forbid(unsafe_code)]
+
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -12,6 +14,7 @@ use kpxc::core::totp::TotpSettings;
 use kpxc::crypto::Kdf;
 use kpxc::format::keys::CompositeKey;
 use kpxc::format::{csv as kcsv, kdbx};
+use zeroize::Zeroizing;
 
 #[derive(Parser)]
 #[command(name = "keepassxc-rs-cli", version, about = "KeePassXC command line interface (pure Rust, offline)")]
@@ -351,20 +354,23 @@ enum Cmd {
 
 type R<T> = Result<T, String>;
 
-fn prompt_password(msg: &str, quiet: bool) -> R<String> {
+/// Read a password without echo (or one line from stdin when piped). Wiped from memory on drop.
+fn prompt_password(msg: &str, quiet: bool) -> R<Zeroizing<String>> {
     if std::io::stdin().is_terminal() {
-        rpassword::prompt_password(if quiet { "" } else { msg }).map_err(|e| e.to_string())
+        rpassword::prompt_password(if quiet { "" } else { msg }).map(Zeroizing::new).map_err(|e| e.to_string())
     } else {
         if !quiet {
             eprint!("{msg}");
         }
-        let mut line = String::new();
+        let mut line = Zeroizing::new(String::new());
         std::io::stdin().read_line(&mut line).map_err(|e| e.to_string())?;
-        Ok(line.trim_end_matches(['\n', '\r']).to_string())
+        let len = line.trim_end_matches(['\n', '\r']).len();
+        line.truncate(len);
+        Ok(line)
     }
 }
 
-fn new_password_prompt(quiet: bool) -> R<String> {
+fn new_password_prompt(quiet: bool) -> R<Zeroizing<String>> {
     let p1 = prompt_password("Enter password to encrypt database (optional): ", quiet)?;
     if std::io::stdin().is_terminal() {
         let p2 = prompt_password("Repeat password: ", quiet)?;
@@ -485,7 +491,7 @@ fn run(cli: Cli) -> R<()> {
             }
             if let Some(kf) = &set_key_file {
                 if !kf.exists() {
-                    std::fs::write(kf, kpxc::format::keys::generate_keyfile()).map_err(|e| e.to_string())?;
+                    kpxc::fsutil::write_private(kf, &kpxc::format::keys::generate_keyfile()).map_err(|e| e.to_string())?;
                 }
                 key.set_keyfile(Some(kf)).map_err(|e| e.to_string())?;
             }
@@ -535,7 +541,7 @@ fn run(cli: Cli) -> R<()> {
             }
             if let Some(kf) = &set_key_file {
                 if !kf.exists() {
-                    std::fs::write(kf, kpxc::format::keys::generate_keyfile()).map_err(|e| e.to_string())?;
+                    kpxc::fsutil::write_private(kf, &kpxc::format::keys::generate_keyfile()).map_err(|e| e.to_string())?;
                 }
                 db.key.set_keyfile(Some(kf)).map_err(|e| e.to_string())?;
             }
@@ -815,7 +821,7 @@ fn run(cli: Cli) -> R<()> {
             }
             if let Some(kf) = &set_key_file {
                 if !kf.exists() {
-                    std::fs::write(kf, kpxc::format::keys::generate_keyfile()).map_err(|e| e.to_string())?;
+                    kpxc::fsutil::write_private(kf, &kpxc::format::keys::generate_keyfile()).map_err(|e| e.to_string())?;
                 }
                 key.set_keyfile(Some(kf)).map_err(|e| e.to_string())?;
             }
@@ -851,7 +857,7 @@ fn run(cli: Cli) -> R<()> {
             match export_file.filter(|_| !stdout) {
                 None => std::io::stdout().write_all(&at.data).map_err(|e| e.to_string())?,
                 Some(f) => {
-                    std::fs::write(&f, &at.data).map_err(|e| e.to_string())?;
+                    kpxc::fsutil::write_private(&f, &at.data).map_err(|e| e.to_string())?;
                     println!("Successfully exported attachment {name} of entry {entry} to {}.", f.display());
                 }
             }
@@ -889,6 +895,7 @@ fn run(cli: Cli) -> R<()> {
 }
 
 fn main() -> ExitCode {
+    kpxc::hardening::harden_process();
     let cli = Cli::parse();
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,

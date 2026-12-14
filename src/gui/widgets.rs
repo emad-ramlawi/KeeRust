@@ -66,7 +66,7 @@ pub fn password_field(
                 .hint_text(hint)
                 .font(egui::TextStyle::Monospace)
                 .desired_width((width - buttons).max(80.0));
-            let r = ui.add(te);
+            let r = secret_edit(ui, te);
             let eye = if *show { "password-show-off" } else { "password-show-on" };
             if icon_button(ui, icons, eye, 16.0, if *show { "Hide Password" } else { "Show Password" }, true).clicked() {
                 *show = !*show;
@@ -78,6 +78,16 @@ pub fn password_field(
         })
         .inner;
     (resp, gen)
+}
+
+/// Show a text field that holds a secret. egui keeps an undo history with plaintext copies of
+/// every edit, even for password fields; drop it every frame so secrets don't linger in UI memory
+/// (Qt likewise disables undo for password fields).
+pub fn secret_edit(ui: &mut Ui, te: egui::TextEdit) -> Response {
+    let mut out = te.show(ui);
+    out.state.clear_undoer();
+    out.state.store(ui.ctx(), out.response.id);
+    out.response
 }
 
 pub fn quality_color(q: Quality, dark: bool) -> Color32 {

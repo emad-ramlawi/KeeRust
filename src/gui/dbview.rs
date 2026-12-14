@@ -107,13 +107,13 @@ impl KpApp {
     fn draw_browse(&mut self, ctx: &Context) {
         let cur = self.cur;
         let cfg = self.cfg.clone();
-        let Self { tabs, icons, actions, .. } = self;
+        let Self { tabs, icons, actions, cfg: saved, columns_epoch, .. } = self;
         let Some(o) = tabs[cur].open_mut() else { return };
 
         // ---------------- Left: groups + tags ----------------
-        egui::SidePanel::left("groups-panel")
+        let groups = egui::SidePanel::left("groups-panel")
             .resizable(true)
-            .default_width(220.0)
+            .default_width(cfg.window.groups_width)
             .width_range(140.0..=600.0)
             .frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::same(4)))
             .show(ctx, |ui| {
@@ -194,16 +194,23 @@ impl KpApp {
                         });
                 }
             });
+        // Panel and column sizes are remembered between sessions (saved with the config on exit).
+        saved.window.groups_width = groups.response.rect.width();
 
         // ---------------- Bottom: preview panel ----------------
         if cfg.show_preview_panel {
-            egui::TopBottomPanel::bottom("preview-panel").resizable(true).default_height(210.0).height_range(110.0..=600.0).show(
-                ctx,
-                |ui| {
+            let panel = egui::TopBottomPanel::bottom("preview-panel")
+                .resizable(true)
+                .default_height(cfg.window.preview_height)
+                .height_range(110.0..=600.0)
+                .show(ctx, |ui| {
+                    // Fill the panel: egui remembers a bottom panel's height as its content height,
+                    // which would otherwise undo resizing whenever the preview is short.
+                    ui.set_min_height(ui.available_height());
                     ui.add_space(4.0);
                     preview(ui, icons, o, &cfg, actions);
-                },
-            );
+                });
+            saved.window.preview_height = panel.response.rect.height();
         }
 
         // ---------------- Center: entry table ----------------
@@ -234,7 +241,9 @@ impl KpApp {
                 });
             }
             ui.add_space(2.0);
-            entry_table(ui, icons, o, &cfg, &list, actions);
+            for (col, w) in entry_table(ui, icons, o, &cfg, *columns_epoch, &list, actions) {
+                saved.columns.widths.insert(col.key().to_string(), w.round());
+            }
             // keyboard navigation
             if !ui.ctx().wants_keyboard_input() && !list.is_empty() {
                 let (up, down, home, end, sel_all) = ui.input_mut(|i| {
@@ -379,7 +388,16 @@ fn group_row(
     }
 }
 
-fn entry_table(ui: &mut Ui, icons: &mut Icons, o: &mut OpenDb, cfg: &Config, list: &[Uuid], actions: &mut Vec<Action>) {
+/// Draw the entry list. Returns the current widths of the resizable columns.
+fn entry_table(
+    ui: &mut Ui,
+    icons: &mut Icons,
+    o: &mut OpenDb,
+    cfg: &Config,
+    epoch: u32,
+    list: &[Uuid],
+    actions: &mut Vec<Action>,
+) -> Vec<(Col, f32)> {
     let searching = !o.search.trim().is_empty();
     // User's column order; the Group column is always shown in search results.
     let mut cols: Vec<Col> =
@@ -391,9 +409,10 @@ fn entry_table(ui: &mut Ui, icons: &mut Icons, o: &mut OpenDb, cfg: &Config, lis
     let scroll_to = if o.scroll_to_selected { o.selected.last().and_then(|u| list.iter().position(|x| x == u)) } else { None };
     o.scroll_to_selected = false;
 
+    let available = ui.available_width();
     let layout_key: Vec<&str> = cols.iter().map(|c| c.key()).collect();
     let mut table = TableBuilder::new(ui)
-        .id_salt(("entry-table", layout_key))
+        .id_salt(("entry-table", layout_key, epoch))
         .striped(true)
         .resizable(true)
         .sense(Sense::click_and_drag())
@@ -403,19 +422,28 @@ fn entry_table(ui: &mut Ui, icons: &mut Icons, o: &mut OpenDb, cfg: &Config, lis
     if let Some(r) = scroll_to {
         table = table.scroll_to_row(r, Some(Align::Center));
     }
+    // Columns the user has not sized yet get default widths, scaled down so that the last column
+    // (which fills the remaining space) stays visible.
+    let default_width = |c: &Col| match c {
+        Col::Title => 200.0,
+        Col::Username => 160.0,
+        Col::Password => 110.0,
+        Col::Url => 200.0,
+        Col::Notes => 160.0,
+        Col::Attachments | Col::Totp => 44.0,
+        Col::Size => 70.0,
+        Col::Group => 120.0,
+        _ => 130.0,
+    };
+    let saved = |c: &Col| cfg.columns.widths.get(c.key()).copied();
+    let resizable = &cols[..cols.len() - 1];
+    let user_total: f32 = resizable.iter().filter_map(saved).sum();
+    let default_total: f32 = resizable.iter().filter(|c| saved(c).is_none()).map(default_width).sum();
+    let room = available - user_total - 120.0;
+    let scale = if default_total > 0.0 { (room / default_total).clamp(0.4, 1.0) } else { 1.0 };
     for (i, col) in cols.iter().enumerate() {
         let last = i == cols.len() - 1;
-        let w = match col {
-            Col::Title => 200.0,
-            Col::Username => 160.0,
-            Col::Password => 110.0,
-            Col::Url => 200.0,
-            Col::Notes => 160.0,
-            Col::Attachments | Col::Totp => 44.0,
-            Col::Size => 70.0,
-            Col::Group => 120.0,
-            _ => 130.0,
-        };
+        let w = saved(col).unwrap_or(default_width(col) * scale);
         table =
             table.column(if last { Column::remainder().at_least(40.0).clip(true) } else { Column::initial(w).at_least(30.0).clip(true) });
     }
@@ -425,11 +453,13 @@ fn entry_table(ui: &mut Ui, icons: &mut Icons, o: &mut OpenDb, cfg: &Config, lis
     let mut drag_started: Option<usize> = None;
     let mut ctx_menu_row: Option<usize> = None;
     let mut click_col: Option<Col> = None;
+    let mut widths = Vec::with_capacity(cols.len());
 
     table
         .header(row_h, |mut header| {
             for col in &cols {
                 header.col(|ui| {
+                    widths.push((*col, ui.max_rect().width()));
                     // Whole header cell: click = sort, drag = reorder, right click = column menu.
                     let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
                     let arrow = match o.sort {
@@ -637,6 +667,9 @@ fn entry_table(ui: &mut Ui, icons: &mut Icons, o: &mut OpenDb, cfg: &Config, lis
     if egui::DragAndDrop::has_payload_of_type::<DragEntries>(ui.ctx()) || egui::DragAndDrop::has_payload_of_type::<DragColumn>(ui.ctx()) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
     }
+    // The last column just fills the remaining space; its width is not a user choice.
+    widths.pop();
+    widths
 }
 
 struct EntryCtx {

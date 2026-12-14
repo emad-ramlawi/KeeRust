@@ -576,26 +576,10 @@ pub fn save_to_file(db: &mut Database, path: &std::path::Path, backup: bool) -> 
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let _ = std::fs::copy(path, path.with_file_name(format!("{stem}.old.kdbx")));
     }
-    let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
-    let fname = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "db".into());
-    let tmp = dir.join(format!(".{fname}.{}.tmp", std::process::id()));
-    {
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-            // Keep the existing file's permissions; new databases are private (0600).
-            opts.mode(std::fs::metadata(path).map(|m| m.permissions().mode() & 0o777).unwrap_or(0o600));
-        }
-        let mut f = opts.open(&tmp)?;
-        f.write_all(&data)?;
-        f.sync_all()?;
-    }
-    if let Err(e) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e.into());
-    }
+    // Keep the existing file's permissions; new databases are private (0600).
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(path).map(|m| m.permissions().mode() & 0o777).unwrap_or(crate::fsutil::PRIVATE);
+    crate::fsutil::write_atomic(path, &data, mode)?;
     Ok(())
 }
 

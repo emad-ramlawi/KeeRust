@@ -198,9 +198,19 @@ impl Kdf {
                 let iterations = u32::try_from(*iterations).map_err(|_| invalid())?;
                 let params = argon2::Params::new(kib as u32, iterations, *parallelism, Some(32))
                     .map_err(|e| Error::Crypto(format!("Invalid Argon2 parameters: {e}")))?;
+                // Allocate the working memory ourselves: an absurd size from a (possibly hostile) file
+                // header becomes an error instead of aborting the process, and the blocks, which are
+                // derived from the master key, are wiped afterwards (argon2 0.5 doesn't do that).
+                let blocks = params.block_count();
+                let mut mem = Vec::new();
+                mem.try_reserve_exact(blocks)
+                    .map_err(|_| Error::Crypto(format!("Not enough memory for the Argon2 key derivation ({} MiB)", kib / 1024)))?;
+                mem.resize(blocks, argon2::Block::default());
                 let a = argon2::Argon2::new(alg, ver, params);
                 let mut out = Zeroizing::new([0u8; 32]);
-                a.hash_password_into(raw_key, salt, &mut out[..]).map_err(|e| Error::Crypto(format!("Argon2 failed: {e}")))?;
+                let res = a.hash_password_into_with_memory(raw_key, salt, &mut out[..], &mut mem[..]);
+                mem.iter_mut().for_each(zeroize::Zeroize::zeroize);
+                res.map_err(|e| Error::Crypto(format!("Argon2 failed: {e}")))?;
                 Ok(out)
             }
         }

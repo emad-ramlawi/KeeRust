@@ -2,7 +2,7 @@
 name = "keepassxc-rs"
 version = "2.8.0"
 edition = "2021"
-description = "KeePassXC-compatible cross-platform password manager, rewritten in pure Rust (offline only)"
+description = "Unofficial KeePassXC-compatible password manager for Linux, rewritten in pure Rust (offline only)"
 license = "GPL-3.0-or-later"
 default-run = "keepassxc-rs"
 publish = false
@@ -44,7 +44,7 @@ zeroize = { version = "1", features = ["derive"] }
 
 # Formats
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
-quick-xml = "0.31"
+quick-xml = "0.41"
 base64 = "0.22"
 hex = "0.4"
 uuid = { version = "1", features = ["v4"] }
@@ -61,6 +61,9 @@ rpassword = "7"
 thiserror = "1"
 qrcode = { version = "0.14", default-features = false }
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+# Safe syscall wrappers (already in the dependency tree via the Wayland stack), used to
+# disable core dumps and ptrace access at startup.
+rustix = { version = "1.1", default-features = false, features = ["std", "process"] }
 
 [profile.release]
 opt-level = 3

@@ -1,5 +1,7 @@
 //! keepassxc-rs: KeePassXC-compatible password manager (pure Rust, offline).
 
+#![forbid(unsafe_code)]
+
 mod gui;
 
 use std::path::PathBuf;
@@ -20,6 +22,7 @@ This application never accesses the network.",
 }
 
 fn main() {
+    kpxc::hardening::harden_process();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let system = args.iter().any(|a| a == "--system");
     let mut files = vec![];

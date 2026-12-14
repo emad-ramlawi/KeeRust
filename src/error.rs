@@ -1,3 +1,5 @@
+//! Error type shared by the library (file formats, crypto, I/O).
+
 use thiserror::Error;
 
 #[derive(Debug, Error)]

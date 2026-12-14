@@ -4,8 +4,9 @@
 //! while parsing/serializing, which is exactly what the KDBX format requires.
 
 use base64::Engine;
+use quick_xml::escape::{escape, resolve_predefined_entity};
 use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
-use quick_xml::{Reader, Writer};
+use quick_xml::{Reader, Writer, XmlVersion};
 use std::borrow::Cow;
 use zeroize::Zeroize;
 
@@ -77,20 +78,28 @@ fn xml10_safe(s: &str) -> Cow<'_, str> {
     }
 }
 
+/// Maximum element nesting accepted by [`parse`] (allows about 240 levels of nested groups).
+const MAX_DEPTH: usize = 256;
+
 /// Parse an XML document, decrypting protected values with `stream`.
 pub fn parse(xml: &[u8], mut stream: Option<&mut InnerStream>) -> Result<Node> {
     let mut reader = Reader::from_reader(xml);
-    reader.trim_text(false);
-    reader.expand_empty_elements(true);
+    reader.config_mut().trim_text(false);
+    reader.config_mut().expand_empty_elements = true;
     let mut buf = Vec::new();
     let mut stack: Vec<Node> = vec![Node::new("#document")];
     loop {
         match reader.read_event_into(&mut buf)? {
             Event::Start(e) => {
+                // Real databases nest a few dozen levels at most; refuse pathological files instead
+                // of overflowing the stack in the recursive model code.
+                if stack.len() > MAX_DEPTH {
+                    return Err(Error::Xml("XML nesting is too deep".into()));
+                }
                 let mut n = Node::new(&utf8(e.name().as_ref()));
                 for a in e.attributes().flatten() {
                     let k = utf8(a.key.as_ref());
-                    let v = a.unescape_value().map_err(|e| Error::Xml(e.to_string()))?.into_owned();
+                    let v = a.normalized_value(XmlVersion::Implicit1_0).map_err(|e| Error::Xml(e.to_string()))?.into_owned();
                     n.attrs.push((k, v));
                 }
                 stack.push(n);
@@ -121,9 +130,22 @@ pub fn parse(xml: &[u8], mut stream: Option<&mut InnerStream>) -> Result<Node> {
                 stack.last_mut().ok_or_else(|| Error::Xml("unbalanced XML".into()))?.children.push(n);
             }
             Event::Text(t) => {
-                let s = t.unescape().map_err(|e| Error::Xml(e.to_string()))?;
+                let s = t.xml10_content().map_err(|e| Error::Xml(e.to_string()))?;
                 if let Some(top) = stack.last_mut() {
                     top.text.push_str(&s);
+                }
+            }
+            // Only character references and the five predefined entities exist in KeePass XML.
+            // Anything else (custom or external entities) is an error: never expanded or fetched.
+            Event::GeneralRef(r) => {
+                let name = r.decode().map_err(|e| Error::Xml(e.to_string()))?;
+                let mut tmp = [0u8; 4];
+                let s = match r.resolve_char_ref()? {
+                    Some(c) => &*c.encode_utf8(&mut tmp),
+                    None => resolve_predefined_entity(&name).ok_or_else(|| Error::Xml(format!("unknown XML entity &{name};")))?,
+                };
+                if let Some(top) = stack.last_mut() {
+                    top.text.push_str(s);
                 }
             }
             Event::CData(t) => {
@@ -181,7 +203,10 @@ fn write_node(w: &mut Writer<Vec<u8>>, n: &Node, stream: &mut Option<&mut InnerS
             write_node(w, c, stream)?;
         }
     } else {
-        w.write_event(Event::Text(BytesText::new(&text)))?;
+        // Escape CR as a character reference (like Qt), otherwise XML end-of-line normalization
+        // would turn it into LF when the file is read back.
+        let escaped = escape(text).replace('\r', "&#13;");
+        w.write_event(Event::Text(BytesText::from_escaped(escaped)))?;
     }
     w.write_event(Event::End(BytesEnd::new(n.name.as_str())))?;
     Ok(())
