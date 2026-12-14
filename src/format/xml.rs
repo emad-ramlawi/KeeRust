@@ -447,7 +447,7 @@ fn opt_time(t: &Option<Time>, v4: bool) -> String {
 fn write_meta(m: &Metadata, ctx: &XmlContext, pool: &BinaryPool, header_hash: Option<&[u8]>) -> Node {
     let v4 = ctx.v4;
     let mut n = Node::new("Meta");
-    n.add("Generator", "KeePassXC");
+    n.add("Generator", "KeeRust");
     if let Some(h) = header_hash {
         n.add("HeaderHash", B64.encode(h));
     }

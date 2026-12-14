@@ -1,22 +1,22 @@
 [package]
-name = "keepassxc-rs"
+name = "keerust"
 version = "2.8.0"
 edition = "2021"
-description = "Unofficial KeePassXC-compatible password manager for Linux, rewritten in pure Rust (offline only)"
+description = "KeeRust: offline password manager for Linux, compatible with KeePassXC/KeePass databases, in pure Rust"
 license = "GPL-3.0-or-later"
-default-run = "keepassxc-rs"
+default-run = "keerust"
 publish = false
 
 [lib]
-name = "kpxc"
+name = "keerust"
 path = "src/lib.rs"
 
 [[bin]]
-name = "keepassxc-rs"
+name = "keerust"
 path = "src/main.rs"
 
 [[bin]]
-name = "keepassxc-rs-cli"
+name = "keerust-cli"
 path = "src/bin/cli.rs"
 
 [dependencies]

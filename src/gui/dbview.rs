@@ -9,9 +9,9 @@ use uuid::Uuid;
 use super::app::*;
 use super::icons::Icons;
 use super::widgets::{self, fmt_time, MsgKind};
-use kpxc::config::Config;
-use kpxc::core::model::*;
-use kpxc::core::totp::TotpSettings;
+use keerust::config::Config;
+use keerust::core::model::*;
+use keerust::core::totp::TotpSettings;
 
 #[derive(Clone)]
 struct DragEntries(Vec<Uuid>);
@@ -27,7 +27,7 @@ pub fn visible_entries(o: &OpenDb, cfg: &Config) -> Vec<Uuid> {
         db.root.find_group(o.group).map(|g| g.entries.iter().collect()).unwrap_or_default()
     } else {
         let base = if cfg.search_limit_to_group { o.group } else { db.root.uuid };
-        kpxc::core::search::search(db, base, o.search.trim(), cfg.search_case_sensitive)
+        keerust::core::search::search(db, base, o.search.trim(), cfg.search_case_sensitive)
     };
     if let Some((col, asc)) = o.sort {
         let text = |s: &str| s.to_lowercase();
@@ -651,10 +651,10 @@ fn entry_table(
             Col::Url => Action::OpenUrl,
             Col::Totp => Action::CopyTotp,
             _ => match cfg.double_click_action {
-                kpxc::config::DoubleClickAction::Edit => Action::EditEntry,
-                kpxc::config::DoubleClickAction::CopyUsername => Action::CopyUsername,
-                kpxc::config::DoubleClickAction::CopyPassword => Action::CopyPassword,
-                kpxc::config::DoubleClickAction::OpenUrl => Action::OpenUrl,
+                keerust::config::DoubleClickAction::Edit => Action::EditEntry,
+                keerust::config::DoubleClickAction::CopyUsername => Action::CopyUsername,
+                keerust::config::DoubleClickAction::CopyPassword => Action::CopyPassword,
+                keerust::config::DoubleClickAction::OpenUrl => Action::OpenUrl,
             },
         };
         actions.push(action);

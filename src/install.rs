@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use crate::config::home_dir;
 
-pub const APP_ID: &str = "keepassxc-rs";
-const ICON_APP: &[u8] = include_bytes!("../assets/icons/apps/keepassxc.svg");
-const ICON_MIME: &[u8] = include_bytes!("../assets/icons/apps/application-x-keepassxc.svg");
+pub const APP_ID: &str = "keerust";
+const ICON_APP: &[u8] = include_bytes!("../assets/icons/apps/keerust.svg");
+const ICON_MIME: &[u8] = include_bytes!("../assets/icons/apps/application-x-keerust.svg");
 
 struct Layout {
     bin: PathBuf,
@@ -36,9 +36,9 @@ fn desktop_entry(exec: &Path) -> String {
     format!(
         "[Desktop Entry]\n\
 Type=Application\n\
-Name=KeePassXC (Rust)\n\
+Name=KeeRust\n\
 GenericName=Password Manager\n\
-Comment=Community-driven port of the Windows application “KeePass Password Safe” – offline Rust edition\n\
+Comment=Offline password manager for KeePass/KeePassXC databases\n\
 Exec={} %f\n\
 TryExec={}\n\
 Icon={APP_ID}\n\
@@ -46,7 +46,7 @@ StartupWMClass={APP_ID}\n\
 StartupNotify=true\n\
 Terminal=false\n\
 Categories=Utility;Security;\n\
-Keywords=security;privacy;password-manager;yubikey;password;keepass;\n\
+Keywords=security;privacy;password-manager;password;keepass;kdbx;rust;\n\
 MimeType=application/x-keepass2;\n\
 SingleMainWindow=true\n",
         exec.display(),
@@ -59,7 +59,7 @@ const MIME_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   <mime-type type="application/x-keepass2">
     <comment>KeePass 2 Database</comment>
     <glob pattern="*.kdbx"/>
-    <icon name="application-x-keepassxc-rs"/>
+    <icon name="application-x-keerust"/>
   </mime-type>
 </mime-info>
 "#;
@@ -103,24 +103,24 @@ fn copy_binary(src: &Path, dst: &Path) -> std::io::Result<()> {
 pub fn install(system: bool) -> Result<(), String> {
     let l = layout(system);
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let gui_dst = l.bin.join("keepassxc-rs");
-    let cli_dst = l.bin.join("keepassxc-rs-cli");
+    let gui_dst = l.bin.join("keerust");
+    let cli_dst = l.bin.join("keerust-cli");
     let step = |what: &str, r: std::io::Result<()>| -> Result<(), String> {
         r.map_err(|e| format!("{what}: {e}"))?;
         println!("  ✓ {what}");
         Ok(())
     };
-    println!("Installing KeePassXC (Rust) {}…", if system { "system-wide" } else { "for the current user" });
+    println!("Installing KeeRust {}…", if system { "system-wide" } else { "for the current user" });
     step(&format!("binary → {}", gui_dst.display()), copy_binary(&exe, &gui_dst))?;
-    let cli_src = exe.with_file_name("keepassxc-rs-cli");
+    let cli_src = exe.with_file_name("keerust-cli");
     if cli_src.exists() {
         step(&format!("CLI → {}", cli_dst.display()), copy_binary(&cli_src, &cli_dst))?;
     } else {
-        println!("  ! keepassxc-rs-cli not found next to {} – skipped", exe.display());
+        println!("  ! keerust-cli not found next to {} – skipped", exe.display());
     }
     step("desktop entry", write(&l.apps.join(format!("{APP_ID}.desktop")), desktop_entry(&gui_dst).as_bytes(), 0o644))?;
     step("application icon", write(&l.icons.join(format!("apps/{APP_ID}.svg")), ICON_APP, 0o644))?;
-    step("file type icon", write(&l.icons.join("mimetypes/application-x-keepassxc-rs.svg"), ICON_MIME, 0o644))?;
+    step("file type icon", write(&l.icons.join("mimetypes/application-x-keerust.svg"), ICON_MIME, 0o644))?;
     step("KDBX MIME type", write(&l.mime_pkg.join(format!("{APP_ID}.xml")), MIME_XML.as_bytes(), 0o644))?;
     run_quiet("update-mime-database", &[&l.mime_root.to_string_lossy()]);
     run_quiet("update-desktop-database", &[&l.apps.to_string_lossy()]);
@@ -133,7 +133,7 @@ pub fn install(system: bool) -> Result<(), String> {
             println!("\nNote: {} is not in your PATH.", l.bin.display());
         }
     }
-    println!("\nDone. Launch \"KeePassXC (Rust)\" from your application menu or run `keepassxc-rs`.");
+    println!("\nDone. Launch \"KeeRust\" from your application menu or run `keerust`.");
     println!("To make it the default app for .kdbx files run:\n  xdg-mime default {APP_ID}.desktop application/x-keepass2");
     Ok(())
 }
@@ -141,11 +141,11 @@ pub fn install(system: bool) -> Result<(), String> {
 pub fn uninstall(system: bool) -> Result<(), String> {
     let l = layout(system);
     let files = [
-        l.bin.join("keepassxc-rs"),
-        l.bin.join("keepassxc-rs-cli"),
+        l.bin.join("keerust"),
+        l.bin.join("keerust-cli"),
         l.apps.join(format!("{APP_ID}.desktop")),
         l.icons.join(format!("apps/{APP_ID}.svg")),
-        l.icons.join("mimetypes/application-x-keepassxc-rs.svg"),
+        l.icons.join("mimetypes/application-x-keerust.svg"),
         l.mime_pkg.join(format!("{APP_ID}.xml")),
     ];
     for f in &files {

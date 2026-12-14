@@ -429,7 +429,7 @@ pub fn save(db: &mut Database) -> Result<Vec<u8>> {
         KdbxVersion::V4_0
     };
     db.settings.version = version;
-    db.meta.generator = "KeePassXC".into();
+    db.meta.generator = "KeeRust".into();
 
     let cipher = db.settings.cipher;
     let master_seed = random_bytes(32);

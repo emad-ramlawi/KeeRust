@@ -10,12 +10,12 @@ use zeroize::Zeroizing;
 use super::app::*;
 use super::icons::Icons;
 use super::widgets::{self, form_label, MsgKind};
-use kpxc::core::model::*;
-use kpxc::core::totp::{Algorithm, TotpSettings};
-use kpxc::crypto::{Cipher, Kdf};
-use kpxc::format::csv::{self as kcsv, CsvField};
-use kpxc::format::kdbx;
-use kpxc::format::keys::CompositeKey;
+use keerust::core::model::*;
+use keerust::core::totp::{Algorithm, TotpSettings};
+use keerust::crypto::{Cipher, Kdf};
+use keerust::format::csv::{self as kcsv, CsvField};
+use keerust::format::kdbx;
+use keerust::format::keys::CompositeKey;
 
 pub struct Wizard {
     page: usize,
@@ -235,33 +235,33 @@ impl KpApp {
         let mut file: Option<FileAction> = None;
         let mut imported: Option<Database> = None;
 
-        let resp = egui::Modal::new(egui::Id::new("kpxc-modal")).show(ctx, |ui| {
+        let resp = egui::Modal::new(egui::Id::new("keerust-modal")).show(ctx, |ui| {
             match &mut modal {
                 Modal::About => {
                     ui.set_width(560.0);
                     ui.horizontal(|ui| {
                         ui.add(self.icons.app(ui.ctx(), 64.0, 0));
                         ui.vertical(|ui| {
-                            ui.label(RichText::new("KeePassXC").size(26.0).strong());
-                            ui.label(format!("Version {} – pure Rust offline edition", kpxc::VERSION));
+                            ui.label(RichText::new("KeeRust").size(26.0).strong());
+                            ui.label(format!("Version {} – offline password manager in pure Rust", keerust::VERSION));
                         });
                     });
                     ui.separator();
-                    ui.label("A cross-platform, community-driven port of the Windows application “KeePass Password Safe”, re-implemented from scratch in 100% Rust and compatible with KeePassXC / KeePass databases (KDBX 3.1, 4.0, 4.1).");
+                    ui.label("An offline password manager written from scratch in 100% Rust. It opens and saves the same databases as KeePassXC and KeePass (KDBX 3.1, 4.0, 4.1).");
                     ui.add_space(6.0);
                     ui.label(RichText::new("Security & privacy").strong());
                     ui.label("• No network code: no telemetry, update checks, favicon downloads, HIBP lookups or browser-integration server.\n• Memory for keys is zeroized; saving is atomic and verified.\n• Encryption: AES-256, Twofish, ChaCha20 · KDF: Argon2d/Argon2id, AES-KDF.");
                     ui.add_space(6.0);
                     ui.label(RichText::new("Credits").strong());
-                    ui.label("Interface, icons and behaviour follow KeePassXC (keepassxc.org) by the KeePassXC Team, licensed under the GPL. This port is distributed under the GNU General Public License v3 or later.");
+                    ui.label("Interface, icons and behaviour follow KeePassXC (keepassxc.org) by the KeePassXC Team, licensed under the GPL. KeeRust is an independent project, not affiliated with or endorsed by the KeePassXC Team. Distributed under the GNU General Public License v3 or later.");
                     ui.add_space(6.0);
                     ui.collapsing("Debug Info", |ui| {
                         ui.monospace(format!(
-                            "KeePassXC (Rust) {}\nOS: {} {}\nGUI: egui/eframe (glow)\nFormats: KDBX 3.1/4.0/4.1, KeePass 1 import, XML, CSV, HTML export\nConfig: {}",
-                            kpxc::VERSION,
+                            "KeeRust {}\nOS: {} {}\nGUI: egui/eframe (glow)\nFormats: KDBX 3.1/4.0/4.1, KeePass 1 import, XML, CSV, HTML export\nConfig: {}",
+                            keerust::VERSION,
                             std::env::consts::OS,
                             std::env::consts::ARCH,
-                            kpxc::config::Config::path().display()
+                            keerust::config::Config::path().display()
                         ));
                     });
                     buttons_right(ui, |ui| {
@@ -664,7 +664,7 @@ impl KpApp {
                                 None => None,
                             };
                             let pw = if password.is_empty() && kf.is_some() { None } else { Some(password.as_str()) };
-                            let mut db = kpxc::format::kdb::import(&data, pw, kf.as_deref()).map_err(|e| e.to_string())?;
+                            let mut db = keerust::format::kdb::import(&data, pw, kf.as_deref()).map_err(|e| e.to_string())?;
                             db.meta.database_name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
                             Ok(JobResult::Imported(db, "KeePass 1 database".into()))
                         }
@@ -691,10 +691,12 @@ impl KpApp {
     pub fn modal_file_chosen(&mut self, _ctx: &Context, action: FileAction, p: PathBuf) {
         match (&mut self.modal, action) {
             (Some(Modal::Wizard(w)), FileAction::WizardKeyFile) => w.keyfile = Some(p),
-            (Some(Modal::Wizard(w)), FileAction::WizardCreateKeyFile) => match write_private(&p, &kpxc::format::keys::generate_keyfile()) {
-                Ok(()) => w.keyfile = Some(p),
-                Err(e) => w.error = Some(format!("Could not create key file: {e}")),
-            },
+            (Some(Modal::Wizard(w)), FileAction::WizardCreateKeyFile) => {
+                match write_private(&p, &keerust::format::keys::generate_keyfile()) {
+                    Ok(()) => w.keyfile = Some(p),
+                    Err(e) => w.error = Some(format!("Could not create key file: {e}")),
+                }
+            }
             (Some(Modal::Merge(d)), FileAction::MergeKeyFile) | (Some(Modal::Kdb1(d)), FileAction::Kdb1KeyFile) => d.keyfile = Some(p),
             (Some(Modal::Wizard(_)), FileAction::WizardSave | FileAction::ImportSave) => {
                 let Some(Modal::Wizard(w)) = self.modal.take() else { return };
@@ -711,7 +713,7 @@ impl KpApp {
         };
         db.meta.database_name = w.name.clone();
         db.meta.database_description = w.description.clone();
-        db.meta.generator = "KeePassXC".into();
+        db.meta.generator = "KeeRust".into();
         db.settings.cipher = w.cipher;
         let mut kdf = w.kdf.clone();
         if w.kdbx3 {
@@ -753,8 +755,7 @@ fn wizard_ui(ui: &mut Ui, icons: &mut Icons, w: &mut Wizard) -> (bool, Option<Fi
     let mut keep = true;
     let mut file = None;
     ui.set_width(620.0);
-    let title =
-        if w.import.is_some() { format!("Import {} – New Database", w.what) } else { "Create a new KeePassXC database…".to_string() };
+    let title = if w.import.is_some() { format!("Import {} – New Database", w.what) } else { "Create a new database…".to_string() };
     title_row(ui, icons, "document-new", &title);
     let steps = ["General Database Information", "Encryption Settings", "Database Credentials"];
     ui.horizontal(|ui| {
@@ -871,7 +872,7 @@ fn wizard_ui(ui: &mut Ui, icons: &mut Icons, w: &mut Wizard) -> (bool, Option<Fi
                     ui.vertical(|ui| {
                         let (_, gen) = widgets::password_field(ui, icons, &mut w.password, &mut w.show_pw, "", true, 420.0);
                         if gen {
-                            w.password = Zeroizing::new(kpxc::core::generator::PasswordOptions::default().generate());
+                            w.password = Zeroizing::new(keerust::core::generator::PasswordOptions::default().generate());
                             w.confirm = w.password.clone();
                             w.show_pw = true;
                         }

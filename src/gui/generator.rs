@@ -5,9 +5,9 @@ use zeroize::Zeroizing;
 
 use super::icons::Icons;
 use super::widgets::{icon_button, quality_color, secret_edit};
-use kpxc::config::Config;
-use kpxc::core::generator::{PassphraseOptions, PasswordOptions, WordCase};
-use kpxc::core::health::{self, Quality};
+use keerust::config::Config;
+use keerust::core::generator::{PassphraseOptions, PasswordOptions, WordCase};
+use keerust::core::health::{self, Quality};
 
 pub struct GeneratorState {
     pub passphrase: bool,

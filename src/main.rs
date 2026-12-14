@@ -1,4 +1,4 @@
-//! keepassxc-rs: KeePassXC-compatible password manager (pure Rust, offline).
+//! KeeRust desktop application (GUI, installer).
 
 #![forbid(unsafe_code)]
 
@@ -8,8 +8,8 @@ use std::path::PathBuf;
 
 fn usage() {
     println!(
-        "KeePassXC (Rust edition) {}\n\n\
-Usage: keepassxc-rs [options] [database files...]\n\n\
+        "KeeRust {}\n\n\
+Usage: keerust [options] [database files...]\n\n\
 Options:\n\
   --install          Install for the current user (~/.local): binaries, menu entry, icons, .kdbx file type\n\
   --install --system Install system-wide into /usr/local (run as root)\n\
@@ -17,12 +17,12 @@ Options:\n\
   -v, --version      Show version\n\
   -h, --help         Show this help\n\n\
 This application never accesses the network.",
-        kpxc::VERSION
+        keerust::VERSION
     );
 }
 
 fn main() {
-    kpxc::hardening::harden_process();
+    keerust::hardening::harden_process();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let system = args.iter().any(|a| a == "--system");
     let mut files = vec![];
@@ -30,18 +30,18 @@ fn main() {
         match a.as_str() {
             "-h" | "--help" => return usage(),
             "-v" | "--version" => {
-                println!("keepassxc-rs {}", kpxc::VERSION);
+                println!("keerust {}", keerust::VERSION);
                 return;
             }
             "--install" => {
-                if let Err(e) = kpxc::install::install(system) {
+                if let Err(e) = keerust::install::install(system) {
                     eprintln!("Installation failed: {e}");
                     std::process::exit(1);
                 }
                 return;
             }
             "--uninstall" => {
-                if let Err(e) = kpxc::install::uninstall(system) {
+                if let Err(e) = keerust::install::uninstall(system) {
                     eprintln!("Uninstall failed: {e}");
                     std::process::exit(1);
                 }

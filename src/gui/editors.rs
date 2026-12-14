@@ -8,8 +8,8 @@ use super::app::*;
 use super::generator::{GenResult, GeneratorState};
 use super::icons::{self, Icons};
 use super::widgets::{self, fmt_time, form_label, MsgKind};
-use kpxc::config::Config;
-use kpxc::core::model::*;
+use keerust::config::Config;
+use keerust::core::model::*;
 
 pub enum EditOutcome {
     None,

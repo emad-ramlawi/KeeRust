@@ -1,4 +1,4 @@
-//! keepassxc-rs-cli: command line interface compatible with `keepassxc-cli`.
+//! keerust-cli: KeeRust's command line interface, compatible with `keepassxc-cli`.
 
 #![forbid(unsafe_code)]
 
@@ -7,17 +7,17 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
-use kpxc::core::generator::{PassphraseOptions, PasswordOptions, WordCase};
-use kpxc::core::health;
-use kpxc::core::model::*;
-use kpxc::core::totp::TotpSettings;
-use kpxc::crypto::Kdf;
-use kpxc::format::keys::CompositeKey;
-use kpxc::format::{csv as kcsv, kdbx};
+use keerust::core::generator::{PassphraseOptions, PasswordOptions, WordCase};
+use keerust::core::health;
+use keerust::core::model::*;
+use keerust::core::totp::TotpSettings;
+use keerust::crypto::Kdf;
+use keerust::format::keys::CompositeKey;
+use keerust::format::{csv as kcsv, kdbx};
 use zeroize::Zeroizing;
 
 #[derive(Parser)]
-#[command(name = "keepassxc-rs-cli", version, about = "KeePassXC command line interface (pure Rust, offline)")]
+#[command(name = "keerust-cli", version, about = "KeeRust command line interface, compatible with keepassxc-cli (pure Rust, offline)")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -491,7 +491,7 @@ fn run(cli: Cli) -> R<()> {
             }
             if let Some(kf) = &set_key_file {
                 if !kf.exists() {
-                    kpxc::fsutil::write_private(kf, &kpxc::format::keys::generate_keyfile()).map_err(|e| e.to_string())?;
+                    keerust::fsutil::write_private(kf, &keerust::format::keys::generate_keyfile()).map_err(|e| e.to_string())?;
                 }
                 key.set_keyfile(Some(kf)).map_err(|e| e.to_string())?;
             }
@@ -541,7 +541,7 @@ fn run(cli: Cli) -> R<()> {
             }
             if let Some(kf) = &set_key_file {
                 if !kf.exists() {
-                    kpxc::fsutil::write_private(kf, &kpxc::format::keys::generate_keyfile()).map_err(|e| e.to_string())?;
+                    keerust::fsutil::write_private(kf, &keerust::format::keys::generate_keyfile()).map_err(|e| e.to_string())?;
                 }
                 db.key.set_keyfile(Some(kf)).map_err(|e| e.to_string())?;
             }
@@ -607,7 +607,7 @@ fn run(cli: Cli) -> R<()> {
         }
         Cmd::Search { db: a, term } => {
             let db = unlock(&a)?;
-            let res = kpxc::core::search::search(&db, db.root.uuid, &term, false);
+            let res = keerust::core::search::search(&db, db.root.uuid, &term, false);
             if res.is_empty() {
                 return Err("No results for that search term.".into());
             }
@@ -821,7 +821,7 @@ fn run(cli: Cli) -> R<()> {
             }
             if let Some(kf) = &set_key_file {
                 if !kf.exists() {
-                    kpxc::fsutil::write_private(kf, &kpxc::format::keys::generate_keyfile()).map_err(|e| e.to_string())?;
+                    keerust::fsutil::write_private(kf, &keerust::format::keys::generate_keyfile()).map_err(|e| e.to_string())?;
                 }
                 key.set_keyfile(Some(kf)).map_err(|e| e.to_string())?;
             }
@@ -838,7 +838,7 @@ fn run(cli: Cli) -> R<()> {
             } else {
                 unlock(&DbArgs { database: database2.clone(), key_file: key_file_from, no_password: no_password_from, quiet: a.quiet })?
             };
-            let report = kpxc::core::merge::merge(&mut db, &other);
+            let report = keerust::core::merge::merge(&mut db, &other);
             for c in &report.changes {
                 println!("\t{c}");
             }
@@ -857,7 +857,7 @@ fn run(cli: Cli) -> R<()> {
             match export_file.filter(|_| !stdout) {
                 None => std::io::stdout().write_all(&at.data).map_err(|e| e.to_string())?,
                 Some(f) => {
-                    kpxc::fsutil::write_private(&f, &at.data).map_err(|e| e.to_string())?;
+                    keerust::fsutil::write_private(&f, &at.data).map_err(|e| e.to_string())?;
                     println!("Successfully exported attachment {name} of entry {entry} to {}.", f.display());
                 }
             }
@@ -895,7 +895,7 @@ fn run(cli: Cli) -> R<()> {
 }
 
 fn main() -> ExitCode {
-    kpxc::hardening::harden_process();
+    keerust::hardening::harden_process();
     let cli = Cli::parse();
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,

@@ -9,9 +9,9 @@ use zeroize::Zeroizing;
 use super::app::*;
 use super::icons::Icons;
 use super::widgets::{self, form_label, MsgKind};
-use kpxc::core::model::*;
-use kpxc::crypto::{Cipher, Kdf};
-use kpxc::format::keys::CompositeKey;
+use keerust::core::model::*;
+use keerust::crypto::{Cipher, Kdf};
+use keerust::format::keys::CompositeKey;
 
 pub struct DbSettingsEditor {
     page: usize,
@@ -92,7 +92,7 @@ impl DbSettingsEditor {
 
     pub fn key_file_chosen(&mut self, p: &Path, create: bool) {
         if create {
-            if let Err(e) = write_private(p, &kpxc::format::keys::generate_keyfile()) {
+            if let Err(e) = write_private(p, &keerust::format::keys::generate_keyfile()) {
                 self.error = Some(format!("Could not create key file: {e}"));
                 return;
             }
@@ -221,7 +221,7 @@ impl DbSettingsEditor {
                 ui.vertical(|ui| {
                     let (_, gen) = widgets::password_field(ui, icons, &mut self.new_password, &mut self.show_pw, "", true, 380.0);
                     if gen {
-                        let g = kpxc::core::generator::PasswordOptions::default();
+                        let g = keerust::core::generator::PasswordOptions::default();
                         self.new_password = Zeroizing::new(g.generate());
                         self.confirm_password = self.new_password.clone();
                         self.show_pw = true;

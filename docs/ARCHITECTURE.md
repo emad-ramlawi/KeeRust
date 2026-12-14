@@ -4,17 +4,17 @@ A guide to the code for contributors. About 15k lines of Rust in three layers:
 
 ```
 ┌──────────────────────────────┐   ┌────────────────────────────┐
-│ keepassxc-rs  (src/main.rs)  │   │ keepassxc-rs-cli           │
+│ keerust       (src/main.rs)  │   │ keerust-cli                │
 │ GUI: src/gui/* (egui/eframe) │   │ (src/bin/cli.rs, clap)     │
 └──────────────┬───────────────┘   └─────────────┬──────────────┘
                └───────────────┬─────────────────┘
-                     library crate `kpxc` (src/lib.rs)
+                     library crate `keerust` (src/lib.rs)
    core/ (model & logic)   format/ (files)   crypto/   config, fsutil, hardening, install
 ```
 
 The library has no GUI dependencies; both binaries are thin front ends on top of it.
 
-## Library (`kpxc`)
+## Library (`keerust`)
 
 | Module | Purpose |
 |---|---|
@@ -31,7 +31,7 @@ The library has no GUI dependencies; both binaries are thin front ends on top of
 | `format/keys.rs` | Composite key (password hash + key file key), key file formats, key file generation. |
 | `format/varmap.rs` | KDBX 4 VariantDictionary (KDF parameters, public custom data). |
 | `format/kdb.rs`, `format/csv.rs` | KeePass 1 import; CSV export/import with column mapping. |
-| `config.rs` | Application settings (`~/.config/keepassxc-rs/keepassxc.toml`), including window/column layout. |
+| `config.rs` | Application settings (`~/.config/keerust/keerust.toml`), including window/column layout. |
 | `fsutil.rs` | `write_private` (0600) and `write_atomic` (random temp name, `O_EXCL`, fsync, rename). |
 | `hardening.rs` | Disables core dumps and ptrace access at startup. |
 | `install.rs` | `--install` / `--uninstall` (binaries, desktop entry, icons, MIME type). |

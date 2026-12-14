@@ -138,7 +138,7 @@ impl Icons {
     pub fn item(
         &mut self,
         ctx: &Context,
-        db: &kpxc::core::model::Database,
+        db: &keerust::core::model::Database,
         icon_id: u32,
         custom: Option<Uuid>,
         size: f32,

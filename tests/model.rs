@@ -1,8 +1,8 @@
 //! Model behaviour: recycle bin, history limits, moves, search syntax, references, merge, tags.
 
-use kpxc::core::merge::merge;
-use kpxc::core::model::*;
-use kpxc::core::search::search;
+use keerust::core::merge::merge;
+use keerust::core::model::*;
+use keerust::core::search::search;
 
 fn db_with_entries() -> (Database, uuid::Uuid, uuid::Uuid) {
     let mut db = Database::new("t");

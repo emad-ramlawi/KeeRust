@@ -507,7 +507,7 @@ impl Default for Metadata {
     fn default() -> Self {
         let n = now();
         Metadata {
-            generator: "KeePassXC".into(),
+            generator: "KeeRust".into(),
             settings_changed: Some(n),
             database_name: String::new(),
             database_name_changed: Some(n),

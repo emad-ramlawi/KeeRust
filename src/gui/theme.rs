@@ -3,7 +3,7 @@
 use egui::{Color32, Context, FontData, FontDefinitions, FontFamily, Stroke, Visuals};
 use std::sync::Arc;
 
-use kpxc::config::Theme;
+use keerust::config::Theme;
 
 const fn rgb(c: u32) -> Color32 {
     Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
@@ -76,7 +76,7 @@ pub fn system_prefers_dark(ctx: &Context) -> bool {
     if let Some(t) = ctx.system_theme() {
         return t == egui::Theme::Dark;
     }
-    let home = kpxc::config::home_dir();
+    let home = keerust::config::home_dir();
     if let Ok(s) = std::fs::read_to_string(home.join(".config/kdeglobals")) {
         let mut in_window = false;
         for line in s.lines() {

@@ -228,7 +228,7 @@ impl TotpSettings {
 
     /// otpauth:// URI as written by KeePassXC.
     pub fn to_uri(&self, title: &str, username: &str) -> String {
-        let issuer = if title.is_empty() { "KeePassXC".to_string() } else { title.to_string() };
+        let issuer = if title.is_empty() { "KeeRust".to_string() } else { title.to_string() };
         let mut u = format!(
             "otpauth://totp/{}:{}?secret={}&period={}&digits={}&issuer={}",
             percent_encode(&issuer),

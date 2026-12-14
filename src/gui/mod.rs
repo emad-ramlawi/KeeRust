@@ -18,11 +18,11 @@ pub mod widgets;
 use std::path::PathBuf;
 
 pub fn run(files: Vec<PathBuf>) -> eframe::Result<()> {
-    let cfg = kpxc::config::Config::load();
+    let cfg = keerust::config::Config::load();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("KeePassXC")
-            .with_app_id(kpxc::install::APP_ID)
+            .with_title("KeeRust")
+            .with_app_id(keerust::install::APP_ID)
             .with_inner_size([cfg.window.width, cfg.window.height])
             .with_maximized(cfg.window.maximized)
             .with_min_inner_size([760.0, 480.0])
@@ -31,5 +31,5 @@ pub fn run(files: Vec<PathBuf>) -> eframe::Result<()> {
         persist_window: false,
         ..Default::default()
     };
-    eframe::run_native("KeePassXC", options, Box::new(move |cc| Ok(Box::new(app::KpApp::new(cc, cfg, files)))))
+    eframe::run_native("KeeRust", options, Box::new(move |cc| Ok(Box::new(app::KpApp::new(cc, cfg, files)))))
 }

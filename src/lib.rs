@@ -1,4 +1,4 @@
-//! keepassxc-rs: a KeePassXC-compatible password manager written in pure Rust.
+//! KeeRust: an offline password manager written in pure Rust, compatible with KeePassXC/KeePass (KDBX).
 //!
 //! This crate never opens network connections. There is no telemetry, no update
 //! check, no favicon download and no online breach lookup.

@@ -5,8 +5,8 @@ use uuid::Uuid;
 
 use super::app::*;
 use super::widgets::{self, quality_color};
-use kpxc::core::health::{self, HealthItem, Statistics};
-use kpxc::core::model::*;
+use keerust::core::health::{self, HealthItem, Statistics};
+use keerust::core::model::*;
 
 pub struct ReportsView {
     page: usize,

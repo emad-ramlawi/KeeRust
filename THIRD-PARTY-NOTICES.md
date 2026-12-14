@@ -11,7 +11,7 @@ marked as modified. They keep their original licenses; the full texts are in
 
 | Files in this repository | Origin | Copyright | License |
 |---|---|---|---|
-| `assets/icons/apps/keepassxc*.svg`, `assets/icons/apps/application-x-keepassxc.svg` | KeePassXC application icons, **modified**: the green was recoloured to rust orange (`#e2742f` / `#8e3b12`) | 2016 Lorenzo Stella | LGPL-2 ([text](LICENSES/LGPL-2.0-or-later.txt)) |
+| `assets/icons/apps/keerust*.svg`, `assets/icons/apps/application-x-keerust.svg` (upstream `keepassxc*.svg`) | KeePassXC application icons, **modified**: renamed, and the green recoloured to rust orange (`#e2742f` / `#8e3b12`) | 2016 Lorenzo Stella | LGPL-2 ([text](LICENSES/LGPL-2.0-or-later.txt)) |
 | `assets/icons/actions/*.svg` (except the three below) | [Material Design Icons](https://pictogrammers.com/library/mdi/), some modified by the KeePassXC Team | 2023 Pictogrammers | Apache-2.0 ([text](LICENSES/Apache-2.0.txt)) |
 | `assets/icons/actions/badge-expired.svg` (upstream `badges/2_Expired.svg`) | KeePassXC | 2022 KeePassXC Team | MIT ([text](LICENSES/MIT.txt)) |
 | `assets/icons/actions/preferences-desktop-icons.svg`, `assets/icons/actions/preferences-other.svg` | KeePassXC | KeePassXC Team | GPL-2.0 or GPL-3.0 (KeePassXC's general license) |
@@ -33,6 +33,6 @@ source package.
 
 ## Trademarks
 
-"KeePassXC" and the KeePassXC logo belong to the KeePassXC Team. This project is **not affiliated
+"KeePassXC" and the KeePassXC logo belong to the KeePassXC Team. KeeRust is **not affiliated
 with, endorsed by, or supported by** the KeePassXC Team. Please don't report problems with this
 program to the KeePassXC project.

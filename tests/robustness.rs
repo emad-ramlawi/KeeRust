@@ -6,12 +6,12 @@
 
 use std::ops::Range;
 
-use kpxc::core::model::*;
-use kpxc::core::search::Searcher;
-use kpxc::core::totp::{self, TotpSettings};
-use kpxc::crypto::{Cipher, Kdf};
-use kpxc::format::varmap::VarMap;
-use kpxc::format::{csv as kcsv, kdb, kdbx, keys};
+use keerust::core::model::*;
+use keerust::core::search::Searcher;
+use keerust::core::totp::{self, TotpSettings};
+use keerust::crypto::{Cipher, Kdf};
+use keerust::format::varmap::VarMap;
+use keerust::format::{csv as kcsv, kdb, kdbx, keys};
 
 /// xorshift64*: tiny deterministic PRNG for reproducible mutations.
 struct Rng(u64);
@@ -178,10 +178,10 @@ fn random_input_never_panics() {
         let _ = TotpSettings::parse(&format!("otpauth://totp/a?{text}"), Some(&text));
         let _ = totp::base32_decode(&text);
         let _ = totp::percent_decode(&text);
-        let _ = kpxc::format::xml::parse_time(&text);
+        let _ = keerust::format::xml::parse_time(&text);
         let _ = Searcher::new(&text, rng.below(2) == 0).matches(&db, entry);
         let _ = db.resolve(entry, &format!("{{REF:{text}}} {{{text}}}"));
-        let _ = kpxc::core::model::parse_tags(&text);
+        let _ = keerust::core::model::parse_tags(&text);
     }
 }
 

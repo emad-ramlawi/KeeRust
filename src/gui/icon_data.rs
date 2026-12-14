@@ -146,6 +146,6 @@ pub const ACTION_ICONS: &[(&str, &[u8])] = &[
     ("web", include_bytes!("../../assets/icons/actions/web.svg")),
 ];
 
-pub const APP_ICON: &[u8] = include_bytes!("../../assets/icons/apps/keepassxc.svg");
-pub const APP_ICON_LOCKED: &[u8] = include_bytes!("../../assets/icons/apps/keepassxc-locked.svg");
-pub const APP_ICON_UNLOCKED: &[u8] = include_bytes!("../../assets/icons/apps/keepassxc-unlocked.svg");
+pub const APP_ICON: &[u8] = include_bytes!("../../assets/icons/apps/keerust.svg");
+pub const APP_ICON_LOCKED: &[u8] = include_bytes!("../../assets/icons/apps/keerust-locked.svg");
+pub const APP_ICON_UNLOCKED: &[u8] = include_bytes!("../../assets/icons/apps/keerust-unlocked.svg");

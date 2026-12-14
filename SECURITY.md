@@ -2,7 +2,7 @@
 
 ## Status: unaudited software
 
-This is an **independent re-implementation** of KeePassXC. No independent security audit has
+KeeRust is an **independent re-implementation** of KeePassXC. No independent security audit has
 been done. It uses well-known cryptography libraries (RustCrypto) and is tested for compatibility
 against the official `keepassxc-cli`. Still, **any** new password manager can contain mistakes.
 

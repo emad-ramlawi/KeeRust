@@ -1,4 +1,4 @@
-//! Application settings, stored locally in `$XDG_CONFIG_HOME/keepassxc-rs/keepassxc.toml`.
+//! Application settings, stored locally in `$XDG_CONFIG_HOME/keerust/keerust.toml`.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -196,9 +196,9 @@ impl Default for Config {
 
 pub fn config_dir() -> PathBuf {
     if let Some(x) = std::env::var_os("XDG_CONFIG_HOME").filter(|s| !s.is_empty()) {
-        PathBuf::from(x).join("keepassxc-rs")
+        PathBuf::from(x).join("keerust")
     } else {
-        home_dir().join(".config").join("keepassxc-rs")
+        home_dir().join(".config").join("keerust")
     }
 }
 
@@ -208,7 +208,7 @@ pub fn home_dir() -> PathBuf {
 
 impl Config {
     pub fn path() -> PathBuf {
-        config_dir().join("keepassxc.toml")
+        config_dir().join("keerust.toml")
     }
 
     pub fn load() -> Config {

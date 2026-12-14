@@ -1673,7 +1673,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "keepassxc-rs"
+name = "keerust"
 version = "2.8.0"
 dependencies = [
  "aes",

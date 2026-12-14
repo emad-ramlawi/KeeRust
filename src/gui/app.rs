@@ -17,14 +17,14 @@ use super::reports::ReportsView;
 use super::settings::AppSettingsPage;
 use super::theme;
 use super::widgets::{self, MsgKind};
-use kpxc::config::{Columns, Config, Theme};
-use kpxc::core::model::*;
-use kpxc::core::totp::TotpSettings;
-use kpxc::format::kdbx;
-use kpxc::format::keys::CompositeKey;
+use keerust::config::{Columns, Config, Theme};
+use keerust::core::model::*;
+use keerust::core::totp::TotpSettings;
+use keerust::format::kdbx;
+use keerust::format::keys::CompositeKey;
 use zeroize::Zeroizing;
 
-pub use kpxc::fsutil::write_private;
+pub use keerust::fsutil::write_private;
 
 // ------------------------------------------------------------------------------------------
 // State types
@@ -558,7 +558,7 @@ impl KpApp {
         match std::fs::read(&p) {
             Ok(d) => match kdbx::probe(&d) {
                 Ok(_) => {}
-                Err(kpxc::error::Error::Kdb1) => {
+                Err(keerust::error::Error::Kdb1) => {
                     self.modal = Some(Modal::kdb1(p.clone()));
                     return;
                 }
@@ -618,7 +618,7 @@ impl KpApp {
                         // KeePassXC: try key file only, then with an empty password
                         match kdbx::open(&data, &key) {
                             Ok(db) => return Ok(db),
-                            Err(kpxc::error::Error::InvalidKey) => {}
+                            Err(keerust::error::Error::InvalidKey) => {}
                             Err(e) => return Err(e.to_string()),
                         }
                     }
@@ -948,8 +948,8 @@ impl KpApp {
 
     fn update_title(&mut self, ctx: &Context) {
         let title = match self.tabs.get(self.cur) {
-            Some(t) if matches!(self.page, Page::Main) => format!("{} - KeePassXC", t.title()),
-            _ => "KeePassXC".to_string(),
+            Some(t) if matches!(self.page, Page::Main) => format!("{} - KeeRust", t.title()),
+            _ => "KeeRust".to_string(),
         };
         let cur = ctx.input(|i| i.viewport().title.clone());
         if cur.as_deref() != Some(title.as_str()) {
@@ -1042,7 +1042,7 @@ impl KpApp {
                     o.mtime = m;
                     if o.modified {
                         // Merge external changes into our modified copy
-                        let report = kpxc::core::merge::merge(&mut o.db, &newdb);
+                        let report = keerust::core::merge::merge(&mut o.db, &newdb);
                         o.notify(format!("The database file changed on disk; merged {} change(s).", report.changes.len()), MsgKind::Info);
                     } else {
                         let group = o.group;
@@ -1126,7 +1126,7 @@ impl KpApp {
                     // Merge into the tab that started the merge, even if the user switched tabs.
                     let Some(i) = self.tabs.iter().position(|t| t.id == tab_id) else { continue };
                     if let Some(o) = self.tabs[i].open_mut() {
-                        let report = kpxc::core::merge::merge(&mut o.db, &src);
+                        let report = keerust::core::merge::merge(&mut o.db, &src);
                         let n = report.changes.len();
                         if n == 0 {
                             o.notify("Database was not modified by merge operation.", MsgKind::Info);
@@ -1392,7 +1392,7 @@ impl KpApp {
             ui.menu_button("Help", |ui| {
                 self.menu_item(ui, "keyboard-shortcuts", "Keyboard Shortcuts", "", true, Action::Shortcuts);
                 ui.separator();
-                self.menu_item(ui, "help-about", "About KeePassXC", "", true, Action::About);
+                self.menu_item(ui, "help-about", "About KeeRust", "", true, Action::About);
             });
         });
     }
@@ -1537,9 +1537,9 @@ impl KpApp {
             ui.add_space((ui.available_height() * 0.10).max(20.0));
             ui.add(self.icons.app(ui.ctx(), 128.0, 0));
             ui.add_space(12.0);
-            ui.label(RichText::new(format!("Welcome to KeePassXC {}", kpxc::VERSION)).size(26.0).strong());
+            ui.label(RichText::new(format!("Welcome to KeeRust {}", keerust::VERSION)).size(26.0).strong());
             ui.add_space(4.0);
-            ui.label(RichText::new("Start storing your passwords securely in a KeePassXC database").size(15.0));
+            ui.label(RichText::new("Start storing your passwords securely in a KeePass database").size(15.0));
             ui.add_space(18.0);
             ui.horizontal(|ui| {
                 let w = 3.0 * 170.0 + 2.0 * 8.0;
@@ -1625,7 +1625,7 @@ impl KpApp {
                 ui.horizontal(|ui| {
                     ui.add(icons.app(ui.ctx(), 56.0, 1));
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Unlock KeePassXC Database").size(22.0).strong());
+                        ui.label(RichText::new("Unlock Database").size(22.0).strong());
                         ui.label(RichText::new(path.file_name().unwrap_or_default().to_string_lossy()).size(14.0))
                             .on_hover_text(path.display().to_string());
                     });
@@ -1747,7 +1747,7 @@ impl KpApp {
                 if let Some(o) = self.cur_open() {
                     let data = match action {
                         FileAction::ExportXml => kdbx::export_xml(&o.db).map_err(|e| e.to_string()),
-                        FileAction::ExportCsv => Ok(kpxc::format::csv::export(&o.db)),
+                        FileAction::ExportCsv => Ok(keerust::format::csv::export(&o.db)),
                         _ => Ok(super::html::export(&o.db).into_bytes()),
                     };
                     let res = data.and_then(|d| write_private(&p, &d).map_err(|e| e.to_string()));

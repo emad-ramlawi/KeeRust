@@ -1,10 +1,10 @@
 //! KDBX round trips for every cipher/KDF combination, XML export/import, key files and limits.
 
-use kpxc::core::model::*;
-use kpxc::core::totp::TotpSettings;
-use kpxc::crypto::{Cipher, Kdf};
-use kpxc::format::kdbx;
-use kpxc::format::keys::CompositeKey;
+use keerust::core::model::*;
+use keerust::core::totp::TotpSettings;
+use keerust::crypto::{Cipher, Kdf};
+use keerust::format::kdbx;
+use keerust::format::keys::CompositeKey;
 
 fn sample_db() -> Database {
     let mut db = Database::new("Interop Test");
@@ -82,7 +82,7 @@ fn xml_export_import() {
 
 #[test]
 fn keyfile_only_and_combined() {
-    let kf = kpxc::format::keys::generate_keyfile();
+    let kf = keerust::format::keys::generate_keyfile();
     let mut key = CompositeKey::new();
     key.set_keyfile_bytes(&kf).unwrap();
     let mut db = sample_db();

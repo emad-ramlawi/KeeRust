@@ -6,7 +6,7 @@ use std::time::SystemTime;
 use egui::{Align, Context, Layout, RichText, Sense, Vec2};
 
 use super::icons::Icons;
-use kpxc::config::home_dir;
+use keerust::config::home_dir;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -174,7 +174,7 @@ impl FileDialog {
             return false;
         }
         let mut open = true;
-        let modal = egui::Modal::new(egui::Id::new("kpxc-file-dialog")).show(ctx, |ui| {
+        let modal = egui::Modal::new(egui::Id::new("keerust-file-dialog")).show(ctx, |ui| {
             ui.set_width(760.0);
             ui.set_max_width(760.0);
             ui.horizontal(|ui| {
@@ -271,7 +271,7 @@ impl FileDialog {
                                     ui.painter().text(
                                         egui::pos2(rect.right() - 130.0, rect.center().y),
                                         egui::Align2::RIGHT_CENTER,
-                                        kpxc::core::model::human_size(it.size as usize),
+                                        keerust::core::model::human_size(it.size as usize),
                                         egui::FontId::proportional(12.0),
                                         color,
                                     );

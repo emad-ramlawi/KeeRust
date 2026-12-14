@@ -1,6 +1,6 @@
 //! HTML export (similar to KeePassXC's "Export to HTML").
 
-use kpxc::core::model::*;
+use keerust::core::model::*;
 
 fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
@@ -37,7 +37,7 @@ pre{white-space:pre-wrap;margin:0;font-family:inherit}.entry{margin-bottom:1em}<
                         }
                     }
                 }
-                if let Some(t) = kpxc::core::totp::TotpSettings::from_entry(e) {
+                if let Some(t) = keerust::core::totp::TotpSettings::from_entry(e) {
                     out.push_str(&format!("<tr><th>TOTP</th><td><code>{}</code></td></tr>\n", esc(&t.to_uri(e.title(), e.username()))));
                 }
                 if !e.notes().is_empty() {

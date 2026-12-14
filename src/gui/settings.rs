@@ -4,7 +4,7 @@ use egui::{Context, RichText, Sense, Ui, Vec2};
 
 use super::app::*;
 use super::widgets;
-use kpxc::config::{Columns, Config, DoubleClickAction, Theme};
+use keerust::config::{Columns, Config, DoubleClickAction, Theme};
 
 /// Drag payload: index of the column row being moved in the settings list.
 #[derive(Clone, Copy)]

@@ -5,8 +5,8 @@ use egui::{Align, Color32, Layout, Response, RichText, Sense, Ui, Vec2};
 
 use super::icons::Icons;
 use super::theme;
-use kpxc::core::health::{self, Quality};
-use kpxc::core::model::Time;
+use keerust::core::health::{self, Quality};
+use keerust::core::model::Time;
 
 pub fn fmt_time(t: &Time) -> String {
     t.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string()
